@@ -9,7 +9,6 @@
 #include "touchcal.h"
 #include "fs.h"
 #include "utils.h"
-#include "fixerui.h"
 #include "nand.h"
 #include "gamecart.h"
 #include "virtual.h"
@@ -47,8 +46,6 @@
 #endif
 
 extern int refresh_call_every;
-extern int bad_chunks;
-extern int fixed_chunks;
 
 typedef struct {
     char path[256];
@@ -1516,7 +1513,6 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
     n_opt = 0;
     int show_info = (titleinfo) ? ++n_opt : -1;
     int mount = (mountable) ? ++n_opt : -1;
-    int corruptfix = (mountable && (filetype & GAME_NCSD)) ? ++n_opt : -1;
     int restore = (restorable) ? ++n_opt : -1;
     int ebackup = (ebackupable) ? ++n_opt : -1;
     int ncsdfix = (ncsdfixable) ? ++n_opt : -1;
@@ -1554,7 +1550,6 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
     int agbimport = (agbimportable) ? ++n_opt : -1;
     int setup = (setable) ? ++n_opt : -1;
     if (mount > 0) optionstr[mount-1] = (filetype & GAME_TMD) ? STR_MOUNT_CXI_NDS_TO_DRIVE : STR_MOUNT_IMAGE_TO_DRIVE;
-    if (corruptfix > 0) optionstr[corruptfix-1] = "Fix cartridge corruption";
     if (restore > 0) optionstr[restore-1] = STR_RESTORE_SYSNAND_SAFE;
     if (ebackup > 0) optionstr[ebackup-1] = STR_UPDATE_EMBEDDED_BACKUP;
     if (ncsdfix > 0) optionstr[ncsdfix-1] = STR_REBUILD_NCSD_HEADER;
@@ -1628,38 +1623,6 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
                 *scroll = 0;
             }
         }
-        return 0;
-    }
-    else if (user_select == corruptfix) {
-        if (n_marked > 1) {
-            ShowPrompt(false, "You can only fix one file at a time.");
-            return 0;
-        }
-
-        // Start from the saved settings (falling back to built-in defaults); the
-        // pre-flight screen is the single source of truth.
-        FixerCfg_Load(&fixer_cfg);
-        if (!FixerUI_Preflight(file_path, &fixer_cfg))
-            return 0;
-        FixerCfg_Save(&fixer_cfg);
-
-        refresh_call_every = fixer_cfg.refresh_every_read ? 0 : 10000;
-
-        u32 fixres = AttemptFixNcsdFile(file_path, fixer_cfg.log, fixer_cfg.autoskip);
-        if (fixres == 0) {
-            if (!bad_chunks)
-                ShowPrompt(false, "Finished.\n\n%d fixed chunks,\n0 unfixable chunks.\n\nRun verify.", fixed_chunks);
-            else
-                ShowPrompt(false, "Finished.\n\n%d fixed chunks,\n%d unfixable chunks.", fixed_chunks, bad_chunks);
-        }
-        else if ((fixres == FIXRES_CART_STOPPED) || (fixres == FIXRES_HEADER_FAILED)) {
-            // the specific "stopped responding" / "cannot read header" message was already shown
-        }
-        else
-            ShowPrompt(false, "Corruption fixer failed.");
-
-        refresh_call_every = 10000;
-
         return 0;
     }
     else if (user_select == decrypt) { // -> decrypt game file
