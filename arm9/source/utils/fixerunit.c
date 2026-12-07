@@ -58,6 +58,7 @@ typedef struct {
     bool new_value;     // a tracked sector showed a value not seen before
     ReadGuard guard;
     u32 attempts;
+    u32 tries;          // counted against the retry limit, over all its fresh starts
     u32 full_reads, targeted_reads, combos_tried;
     bool captured;
     u8* good;           // right data of the span, as on the cartridge (NULL: not known)
@@ -448,6 +449,7 @@ static UnitResult fx_retry_limit(FixCtx* fx, FixWork* w, RepairState* r, UnitRes
 
 static UnitResult fx_on_mismatch(FixCtx* fx, FixWork* w, RepairState* r, bool full, bool same) {
     r->retries++;
+    w->tries++;
     if (full && same) {
         if (++r->stuck >= r->stuck_max) return w->captured ? UR_RESCUED : UR_UNFIXABLE;
     } else if (full) {
@@ -464,6 +466,7 @@ static UnitResult fx_on_mismatch(FixCtx* fx, FixWork* w, RepairState* r, bool fu
 static UnitResult fx_sectors_wrong(FixCtx* fx, FixWork* w, RepairState* r, u32 reread, bool moved) {
     r->sector_reads += min(reread, FIX_RETRY_SECTORS);
     r->retries += r->sector_reads / FIX_RETRY_SECTORS;
+    w->tries += r->sector_reads / FIX_RETRY_SECTORS;
     r->sector_reads %= FIX_RETRY_SECTORS;
     r->stuck = w->same ? fx_min_same(w) : (moved ? 0 : r->stuck + 1);
     if (r->stuck >= r->stuck_max) return w->captured ? UR_RESCUED : UR_UNFIXABLE;
@@ -518,6 +521,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
             w->near_misses++;
             fx->st.near_misses++;
             r->retries++;
+            w->tries++;
             verdict = fx_retry_limit(fx, w, r, UR_RESCUED, "Right after a refresh, wrong in a normal read.");
         } else verdict = fx_sectors_wrong(fx, w, r, reread, moved);
         if (verdict != UR_COUNT) return verdict;
@@ -594,20 +598,21 @@ static void fx_keep_right_sectors(FixCtx* fx, const FixWork* w) {
     }
 }
 
-// ", wrong sectors 2-3 of 8": which sectors never read right (first ranges only).
+// ", sectors 3-4 of 8 still wrong": which sectors never read right, counted
+// from 1 (first ranges only).
 static void fx_wrong_sectors(const FixWork* w, char* out, u32 size) {
-    u32 len = snprintf(out, size, ", wrong sectors ");
+    u32 len = snprintf(out, size, ", sector%s ", (w->n_bad > 1) ? "s" : "");
     u32 ranges = 0;
     for (u32 s = 0; (s < w->nsec) && (len + 24 < size); ) {
         if (!w->bad[s]) { s++; continue; }
         u32 e = s;
         while ((e + 1 < w->nsec) && w->bad[e + 1]) e++;
         if (ranges++ == 3) { len += snprintf(out + len, size - len, ",..."); break; }
-        len += (s == e) ? snprintf(out + len, size - len, "%s%lu", (ranges > 1) ? "," : "", s) :
-            snprintf(out + len, size - len, "%s%lu-%lu", (ranges > 1) ? "," : "", s, e);
+        len += (s == e) ? snprintf(out + len, size - len, "%s%lu", (ranges > 1) ? "," : "", s + 1) :
+            snprintf(out + len, size - len, "%s%lu-%lu", (ranges > 1) ? "," : "", s + 1, e + 1);
         s = e + 1;
     }
-    snprintf(out + len, size - len, " of %lu", w->nsec);
+    snprintf(out + len, size - len, " of %lu still wrong", w->nsec);
 }
 
 UnitResult FixUnitRun(FixCtx* fx, const FixUnit* u, u8* out) {
@@ -644,11 +649,14 @@ UnitResult FixUnitRun(FixCtx* fx, const FixUnit* u, u8* out) {
     // (never a buffer no read ever filled)
     if (!w.captured && (st == RD_OK) && !stopped) FixRescue_Write(fx, w.span_off, w.raw, w.span_len, false);
 
-    char detail[224] = { 0 }, wrong[64] = { 0 };
+    char detail[256] = { 0 }, wrong[64] = { 0 };
     if (kept_sectors && w.n_bad) fx_wrong_sectors(&w, wrong, sizeof(wrong));
+    // tries: what the retry limit counts (re-reading 2 sectors of 8 is a quarter);
+    // the count starts again (3 times at most) whenever the block reads right
     if (r != UR_OK)
-        snprintf(detail, sizeof(detail), "attempts %lu (full %lu, sectors %lu), unstable %lu%s, combos %lu, "
-            "near misses %lu%s%s%s%s, %llu ms", w.attempts, w.full_reads, w.targeted_reads, w.n_vals,
+        snprintf(detail, sizeof(detail), "tries %lu (limit %lu), reads %lu (whole block %lu, single sectors %lu), "
+            "unstable %lu%s, combos %lu, near misses %lu%s%s%s%s, %llu ms", w.tries, fx->cfg.retries_before_skip,
+            w.attempts, w.full_reads, w.targeted_reads, w.n_vals,
             w.overflow ? "+" : "", w.combos_tried, w.near_misses, w.good_saved ? ", right data from rescue image" :
             w.ref_unfit ? ", REFERENCE DOES NOT FIT" : w.ref_used ? ", reference used" : "",
             u->ref_only ? " (alone: hash table block bad)" : "", w.from_rescue ? ", sectors of earlier passes" : "",

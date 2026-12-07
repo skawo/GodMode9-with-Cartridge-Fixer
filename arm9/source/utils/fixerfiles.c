@@ -107,7 +107,7 @@ static void ff_flush_unver(FixCtx* fx) {
 void FixFiles_Debug(FixCtx* fx, const char* fmt, ...) {
     va_list ap;
     if (!fx->dbg_buf) return;
-    char line[320];
+    char line[384];
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);

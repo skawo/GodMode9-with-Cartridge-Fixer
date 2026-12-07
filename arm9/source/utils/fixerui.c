@@ -228,7 +228,8 @@ static void draw_main(void) {
         return;
     }
     MAIN_ROW_C(M_STATUS, ui_unit.confirm_left ? UI_GOOD : COLOR_STD_FONT, "%s", ui_status);
-    if (ui_unit.stuck) MAIN_ROW(M_RETRY, "Tries %lu of %lu   same wrong data %lu of %lu times", ui_unit.attempt,
+    // fits the bottom screen even at the highest limits (100000 tries, 10000 identical reads)
+    if (ui_unit.stuck) MAIN_ROW(M_RETRY, "Tries %lu of %lu, same wrong data %lu/%lu", ui_unit.attempt,
         ui_unit.retry_limit, ui_unit.stuck, ui_unit.stuck_max);
     else MAIN_ROW(M_RETRY, "Tries %lu of %lu", ui_unit.attempt, ui_unit.retry_limit);
     if (ui_unit.confirm_left) MAIN_ROW_C(M_INFO, UI_GOOD, "Making sure: %lu good reads to go", ui_unit.confirm_left);
