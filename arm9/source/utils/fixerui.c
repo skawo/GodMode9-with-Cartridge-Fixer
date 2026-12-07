@@ -304,7 +304,8 @@ static void draw_alt(u64 elapsed, u64 idle_ms) {
     else ALT_ROW(A_PASS, "Pass %lu (until stable): %s", ui_pass_no, FixerMode_Name(ui_mode));
     ALT_ROW_C(A_PART, UI_DIM, "%s, %s", ui_part_name(ui_part), ui_kind_name(ui_kind));
     draw_times(elapsed, idle_ms);
-    ALT_ROW_C(A_OK, UI_GOOD, "Right at once:   %lu blocks", n[UR_OK]);
+    // a retry pass reads the hash tables on top of its list: only the list counts here
+    ALT_ROW_C(A_OK, UI_GOOD, "Right at once:   %lu blocks", (ui_mode == FIXMODE_RETRY) ? ui_st.ok_listed : n[UR_OK]);
     ALT_ROW_C(A_FIXED, UI_GOOD, "Repaired:        %lu", n[UR_FIXED]);
     ALT_ROW_C(A_RESCUED, n[UR_RESCUED] ? UI_WARN : COLOR_STD_FONT, "Right data saved, cart still bad: %lu",
         n[UR_RESCUED]);

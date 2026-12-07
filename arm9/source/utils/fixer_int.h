@@ -66,6 +66,7 @@ typedef struct {
     FixerStats st;
     bool aborted;
     bool cart_stopped;
+    u32 refresh_start;          // refresh count when this pass began
 
     FixOffList retry;       // retry pass: ranges of the blocks to look at
     // last level-3 blocks reported as unverifiable, merged into one report line
