@@ -9,6 +9,7 @@
 #include "touchcal.h"
 #include "fs.h"
 #include "utils.h"
+#include "fixerui.h"
 #include "nand.h"
 #include "gamecart.h"
 #include "virtual.h"
@@ -155,7 +156,7 @@ u32 SplashInit(const char* modestr) {
         "--------------------------------", "https://github.com/d0k3/GodMode9",
         "Releases:", "https://github.com/d0k3/GodMode9/releases/", // this won't fit with a 8px width font
         "Hourlies:", "https://d0k3.secretalgorithm.com/");
-    DrawStringF(TOP_SCREEN, 0, 0, COLOR_STD_FONT, COLOR_STD_BG, "Cartridge Fixer Fork v2.00 by Skawo, glauberlima. \nThanks to Pleasehelpme2, BreadLoaf, themmj, voltar324.%s",
+    DrawStringF(TOP_SCREEN, 0, 0, COLOR_STD_FONT, COLOR_STD_BG, "Cartridge Fixer Fork v" FIXER_VERSION " by Skawo, glauberlima, Shirowwww.\nThanks to Pleasehelpme2, BreadLoaf, themmj, voltar324, noctis.%s",
 #ifdef FIXER_SIM
         "\n*** SIM BUILD ***"
 #else
@@ -1513,6 +1514,7 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
     n_opt = 0;
     int show_info = (titleinfo) ? ++n_opt : -1;
     int mount = (mountable) ? ++n_opt : -1;
+    int corruptfix = (mountable && (filetype & GAME_NCSD)) ? ++n_opt : -1;
     int restore = (restorable) ? ++n_opt : -1;
     int ebackup = (ebackupable) ? ++n_opt : -1;
     int ncsdfix = (ncsdfixable) ? ++n_opt : -1;
@@ -1550,6 +1552,7 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
     int agbimport = (agbimportable) ? ++n_opt : -1;
     int setup = (setable) ? ++n_opt : -1;
     if (mount > 0) optionstr[mount-1] = (filetype & GAME_TMD) ? STR_MOUNT_CXI_NDS_TO_DRIVE : STR_MOUNT_IMAGE_TO_DRIVE;
+    if (corruptfix > 0) optionstr[corruptfix-1] = "Fix cartridge corruption";
     if (restore > 0) optionstr[restore-1] = STR_RESTORE_SYSNAND_SAFE;
     if (ebackup > 0) optionstr[ebackup-1] = STR_UPDATE_EMBEDDED_BACKUP;
     if (ncsdfix > 0) optionstr[ncsdfix-1] = STR_REBUILD_NCSD_HEADER;
@@ -1623,6 +1626,42 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
                 *scroll = 0;
             }
         }
+        return 0;
+    }
+    else if (user_select == corruptfix) {
+        if (n_marked > 1) {
+            ShowPrompt(false, "You can only fix one file at a time.");
+            return 0;
+        }
+
+        // Start from the saved settings (falling back to built-in defaults); the
+        // pre-flight screen is the single source of truth. A resumed pass uses
+        // its own settings, these only if its resume file turns out unusable.
+        FixerCfg_Load(&fixer_cfg);
+
+        // An interrupted pass (B, battery, power cut) can go on where it stopped.
+        char resume_desc[128];
+        bool drop_resume = false;
+        if (FixerHasResume(file_path, resume_desc, sizeof(resume_desc))) {
+            const char* opts[3] = { "Resume it", "Start a new pass", "Cancel" };
+            u32 choice = ShowSelectPrompt(3, opts, "An interrupted pass was found:\n%s", resume_desc);
+            if ((choice == 0) || (choice == 3)) return 0;
+            if (choice == 1) {
+                if (FixerRun(file_path, &fixer_cfg, true) == FIXRES_FAILED)
+                    ShowPrompt(false, "Corruption fixer failed.");
+                return 0;
+            }
+            drop_resume = true; // once the new pass is really started
+        }
+
+        if (!FixerUI_Preflight(file_path, &fixer_cfg, FixerRetryCount(file_path)))
+            return 0;
+        FixerCfg_Save(&fixer_cfg);
+        if (drop_resume) FixerDropResume(file_path);
+
+        // the summary (and any error) is shown by the fixer itself
+        if (FixerRun(file_path, &fixer_cfg, false) == FIXRES_FAILED)
+            ShowPrompt(false, "Corruption fixer failed:\nnot a valid NCSD image, or out of memory.");
         return 0;
     }
     else if (user_select == decrypt) { // -> decrypt game file
