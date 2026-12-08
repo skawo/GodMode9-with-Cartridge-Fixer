@@ -436,12 +436,10 @@ static void fx_end_signal(FixCtx* fx, u32 res) {
     // B means someone is there: no power off then
     if ((fx->cfg.on_end == FIXEND_POWEROFF) && (res != FIXRES_ABORTED)) PowerOff();
     if (fx->cfg.on_end == FIXEND_LED) HID_SetNotificationLED(500, bad ? COLOR_RED : COLOR_GREEN);
-    const char* head = (res == FIXRES_CART_STOPPED) ?
-        "Cartridge stopped responding.\nIt may be failing or dead. Reseat it and try again." :
-        (res == FIXRES_ABORTED) ? "Fixing aborted (progress saved,\nyou will be offered to resume)." :
-        (fx->mode == FIXMODE_SCAN) ? (bad ? "Scan finished: bad blocks found.\nFix them with a full pass." :
-        "Scan finished: no bad block.") : bad ? "Finished. Some blocks are still bad:\nrun another pass later." :
-        "Finished: no bad block left.\nRun Verify.";
+    const char* head = (res == FIXRES_CART_STOPPED) ? STR_FIXER_END_CART_STOPPED :
+        (res == FIXRES_ABORTED) ? STR_FIXER_END_ABORTED :
+        (fx->mode == FIXMODE_SCAN) ? (bad ? STR_FIXER_END_SCAN_BAD : STR_FIXER_END_SCAN_OK) :
+        bad ? STR_FIXER_END_BAD : STR_FIXER_END_OK;
     ShowPrompt(false, "%s\n \n%s", head, hist); // GodMode9 drops an empty line, not one holding a space
     if (fx->cfg.on_end == FIXEND_LED) HID_SetNotificationLED(0, 0);
 }
@@ -513,9 +511,8 @@ u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {
         if (fx->cfg.rescue && (fx->image_size > 0xFFFFFFFFull)) {
             // FAT32 (FatFs here without exFAT) cannot hold a file of 4 GB: say so before hours of work
             fx->cfg.rescue = false;
-            snprintf(fx->summary, sizeof(fx->summary), "No rescue image: 4 GB is too big for FAT32.\n");
-            ShowPrompt(false, "%s", "No rescue image for this cartridge:\n4 GB is too big for the SD card's\n"
-                "FAT32. The fix runs without it.");
+            snprintf(fx->summary, sizeof(fx->summary), "%s", STR_FIXER_NO_RESCUE_4GB_SUMMARY);
+            ShowPrompt(false, "%s", STR_FIXER_NO_RESCUE_4GB);
         }
         FixerUI_Begin();
         CTR_ResetRefreshCount();

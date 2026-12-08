@@ -463,7 +463,7 @@ static UnitResult fx_on_mismatch(FixCtx* fx, FixWork* w, RepairState* r, bool fu
         r->stuck = 0;
     }
     return fx_retry_limit(fx, w, r, w->captured ? UR_RESCUED : UR_SKIPPED,
-        r->stuck ? "Same wrong data again." : "Wrong data. Reading it again.");
+        r->stuck ? STR_FIXER_UI_SAME_AGAIN : STR_FIXER_UI_WRONG_AGAIN);
 }
 
 // A round of sector re-reads left some sectors wrong. It costs the share of a
@@ -477,7 +477,7 @@ static UnitResult fx_sectors_wrong(FixCtx* fx, FixWork* w, RepairState* r, u32 r
     r->stuck = w->same ? fx_min_same(w) : (moved ? 0 : r->stuck + 1);
     if (r->stuck >= r->stuck_max) return w->captured ? UR_RESCUED : UR_UNFIXABLE;
     return fx_retry_limit(fx, w, r, w->captured ? UR_RESCUED : UR_SKIPPED,
-        r->stuck ? "Same wrong data again." : "Reading the wrong sectors again.");
+        r->stuck ? STR_FIXER_UI_SAME_AGAIN : STR_FIXER_UI_SECTORS_AGAIN);
 }
 
 // Repair with the right data known (or the reference's hashes): only the sectors
@@ -510,7 +510,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
                 r->budget_resets++;
             }
         }
-        if (confirm) fx_show(fx, w, r, "Right now. Checking that it stays right.");
+        if (confirm) fx_show(fx, w, r, STR_FIXER_UI_CONFIRMING);
         ReadStatus st = confirm ? fx_full_read(fx, w, false) : fx_bad_read(fx, w, &moved);
         if (st != RD_OK) return fx_read_failed(w, st);
         w->attempts++;
@@ -528,7 +528,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
             fx->st.near_misses++;
             r->retries++;
             w->tries++;
-            verdict = fx_retry_limit(fx, w, r, UR_RESCUED, "Right after a refresh, wrong in a normal read.");
+            verdict = fx_retry_limit(fx, w, r, UR_RESCUED, STR_FIXER_UI_REFRESH_ONLY);
         } else verdict = fx_sectors_wrong(fx, w, r, reread, moved);
         if (verdict != UR_COUNT) return verdict;
     }

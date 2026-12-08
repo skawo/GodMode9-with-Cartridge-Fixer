@@ -11,6 +11,10 @@
 // (0: no retry mode). Returns true to start, false if cancelled.
 bool FixerUI_Preflight(const char* path, FixerConfig* cfg, u32 retry_count);
 
+// The mode as the screens show it, in GodMode9's language (the files keep
+// FixerMode_Name, in English).
+const char* FixerMode_Label(u32 mode);
+
 // Repair state of the block in hand (active = false: block view cleared).
 typedef struct {
     bool active;

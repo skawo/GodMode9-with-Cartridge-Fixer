@@ -7,6 +7,7 @@
 #include "ncch.h"
 #include "exefs.h"
 #include "romfs.h"
+#include "language.h"   // screen texts: STR_FIXER_* (the report files stay in English)
 
 #define FIX_SECTOR            0x200u
 #define FIX_PATH_MAX          192
@@ -131,7 +132,8 @@ typedef struct {
     u64 t_flush;
     u32 sd_errors;          // files that could not be written (full SD card?)
     bool bad_list_lost;     // a line of bad_new.txt could not be written: the list is incomplete
-    char summary[192];      // the first pass of this run, for the final prompt
+    char summary[256];      // the first pass of this run, for the final prompt (UTF-8)
+    bool summed;            // the first pass is in summary
 } FixCtx;
 
 // fixerunit.c

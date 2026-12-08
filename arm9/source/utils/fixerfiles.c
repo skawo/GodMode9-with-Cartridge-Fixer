@@ -490,8 +490,7 @@ bool FixerHasResume(const char* path, char* desc, u32 desc_size) {
         if (s) sscanf(s + 6, "%23[0-9-: ]", saved);
         ff_kv(text, "pass_no", &pass);
         ff_kv(text, "progress", &prog);
-        snprintf(desc, desc_size, "Pass %llu (%s), about %llu%% done,\nsaved %s", pass,
-            FixerMode_Name((u32) mode), prog, saved);
+        snprintf(desc, desc_size, STR_FIXER_RESUME_DESC, pass, FixerMode_Label((u32) mode), prog, saved);
     }
     free(text);
     free(fx);
@@ -536,17 +535,19 @@ static void ff_history(FixCtx* fx, bool completed) {
     ff_report(fx, "\n%s", line);
 
     // the final prompt: the first pass of the run on a line, the others summed up
-    if (strstr(fx->summary, "Pass ")) {
+    if (fx->summed) {
         if (!fx->later_first) fx->later_first = fx->pass_no;
         fx->later_fixed += n[UR_FIXED];
         fx->later_stopped = !completed;
         return;
     }
     // GodMode9 does not wrap a prompt: every line stays within the bottom screen (53 characters)
-    const char* mode = (fx->mode == FIXMODE_RETRY) ? "retry" : (fx->mode == FIXMODE_SCAN) ? "scan" : "full";
+    const char* mode = (fx->mode == FIXMODE_RETRY) ? STR_FIXER_SUM_RETRY : (fx->mode == FIXMODE_SCAN) ?
+        STR_FIXER_SUM_SCAN : STR_FIXER_SUM_FULL;
     u32 len = strlen(fx->summary);
-    snprintf(fx->summary + len, sizeof(fx->summary) - len, "Pass %lu (%s): %lu fixed, %lu bad%s\n",
-        fx->pass_no, mode, n[UR_FIXED], FixerStats_Bad(&fx->st), completed ? "" : " (stopped)");
+    snprintf(fx->summary + len, sizeof(fx->summary) - len, STR_FIXER_SUM_FIRST, fx->pass_no, mode, n[UR_FIXED],
+        FixerStats_Bad(&fx->st), completed ? "" : STR_FIXER_SUM_STOPPED);
+    fx->summed = true;
 }
 
 void FixFiles_EndPass(FixCtx* fx, bool completed) {
@@ -571,19 +572,24 @@ void FixFiles_EndPass(FixCtx* fx, bool completed) {
 // Short enough for one prompt (GodMode9 cuts at 512 characters) whatever the number
 // of passes, and no line wider than the bottom screen (it does not wrap).
 u32 FixFiles_History(FixCtx* fx, char* out, u32 out_size) {
-    char name[48], sd[64] = { 0 }, later[96] = { 0 }, bad[80] = { 0 };
+    char name[48], sd[128] = { 0 }, later[192] = { 0 }, bad[160] = { 0 };
     u32 still = FixerStats_Bad(&fx->st), seen = fx->st.n[UR_RESCUED];
     snprintf(name, sizeof(name), "report_%s.txt", fx->stamp);
-    char span[24];
-    if (fx->later_first == fx->pass_no) snprintf(span, sizeof(span), "Pass %lu", fx->pass_no);
-    else snprintf(span, sizeof(span), "Passes %lu-%lu", fx->later_first, fx->pass_no);
-    if (fx->later_first)
-        snprintf(later, sizeof(later), "%s: %lu fixed, up to %lu tries\n%s", span, fx->later_fixed,
-            fx->cfg.retries_before_skip, fx->later_stopped ? "The last pass was stopped.\n" : "");
-    if (still && seen) snprintf(bad, sizeof(bad), "Still bad: %lu, %lu of them %s\n", still, seen,
-        fx->rescue_on ? "saved in rescue.3ds" : "read right once");
-    else if (still && fx->later_first) snprintf(bad, sizeof(bad), "Still bad: %lu\n", still);
-    if (fx->sd_errors) snprintf(sd, sizeof(sd), "SD CARD: %lu file writes failed (full?)\n", fx->sd_errors);
-    return snprintf(out, out_size, "%s%s%s%sDetails: %s/\n%s", fx->summary, later, bad, sd, fx->dir + 3,
+    char span[UTF_BUFFER_BYTESIZE(24)];
+    if (fx->later_first == fx->pass_no) snprintf(span, sizeof(span), STR_FIXER_SUM_PASS, fx->pass_no);
+    else snprintf(span, sizeof(span), STR_FIXER_SUM_PASSES, fx->later_first, fx->pass_no);
+    if (fx->later_first) {
+        u32 len = snprintf(later, sizeof(later), STR_FIXER_SUM_LATER, span, fx->later_fixed,
+            fx->cfg.retries_before_skip);
+        if (fx->later_stopped && (len < sizeof(later)))
+            snprintf(later + len, sizeof(later) - len, "%s", STR_FIXER_SUM_LAST_STOPPED);
+    }
+    if (still && seen) snprintf(bad, sizeof(bad), STR_FIXER_SUM_STILL_SAVED, still, seen,
+        fx->rescue_on ? STR_FIXER_SUM_IN_RESCUE : STR_FIXER_SUM_READ_ONCE);
+    else if (still && fx->later_first) snprintf(bad, sizeof(bad), STR_FIXER_SUM_STILL, still);
+    if (fx->sd_errors) snprintf(sd, sizeof(sd), STR_FIXER_SUM_SD, fx->sd_errors);
+    u32 len = snprintf(out, out_size, "%s%s%s%s", fx->summary, later, bad, sd);
+    if (len >= out_size) return len;
+    return len + snprintf(out + len, out_size - len, STR_FIXER_SUM_DETAILS, fx->dir + 3,
         (fx->cfg.log && *fx->stamp) ? name : "history.txt");
 }

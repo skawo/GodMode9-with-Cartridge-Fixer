@@ -124,13 +124,13 @@ static bool rf_image_heads(const char* path, RfHeads* h) {
 static bool rf_same(const RfHeads* img, const RfHeads* ref, bool ncsd_too, u8* parts, char* why, u32 why_size) {
     *parts = 0;
     if (ncsd_too && (img->ncsd.mediaId != ref->ncsd.mediaId)) {
-        snprintf(why, why_size, "Another game: title %016llX,\ncartridge %016llX.", ref->ncsd.mediaId,
+        snprintf(why, why_size, STR_FIXER_REF_OTHER_GAME, ref->ncsd.mediaId,
             img->ncsd.mediaId);
         return false;
     }
     if (ncsd_too && ((img->ncsd.size != ref->ncsd.size) ||
         memcmp(img->ncsd.partitions, ref->ncsd.partitions, sizeof(img->ncsd.partitions)))) {
-        snprintf(why, why_size, "Other image size or partitions:\nanother version or release.");
+        snprintf(why, why_size, "%s", STR_FIXER_REF_OTHER_SIZE);
         return false;
     }
     for (u32 i = 0; i < RF_PARTS; i++) {
@@ -140,19 +140,19 @@ static bool rf_same(const RfHeads* img, const RfHeads* ref, bool ncsd_too, u8* p
         memcpy(b, ref->ncch[i], 0x200);
         a[RF_FLAGS3] = b[RF_FLAGS3] = a[RF_FLAGS7] = b[RF_FLAGS7] = 0;
         if (memcmp(a, b, 0x200)) {
-            snprintf(why, why_size, "Partition %lu: other NCCH header\n(another version, or a bad dump).", i);
+            snprintf(why, why_size, STR_FIXER_REF_OTHER_NCCH, i);
             return false;
         }
         // a decrypted image and an encrypted reference: its hashes would need encrypting
         if ((img->ncch[i][RF_FLAGS7] & 0x04) && !(ref->ncch[i][RF_FLAGS7] & 0x04)) {
             if (i) continue;
-            snprintf(why, why_size, "The reference is encrypted,\nthe cartridge image is not.");
+            snprintf(why, why_size, "%s", STR_FIXER_REF_ENCRYPTED);
             return false;
         }
         *parts |= (u8) (1u << i);
     }
     if (!(*parts & 1)) {
-        snprintf(why, why_size, "The reference has no game partition.");
+        snprintf(why, why_size, "%s", STR_FIXER_REF_NO_GAME);
         return false;
     }
     return true;
@@ -313,7 +313,7 @@ static bool rf_build(const char* dst, RfSrc* src, const RfHeads* img, const RfHe
         const u32 per = RF_CHUNK / FIX_SECTOR;
         for (u64 s = 0; ok && (s < n); s += per) {
             u32 k = (u32) min((u64) per, n - s);
-            ok = ShowProgress(s, n, "Making the reference") && // B: cancelled
+            ok = ShowProgress(s, n, STR_FIXER_REF_MAKING) && // B: cancelled
                 rf_fill(src, img, parts, s, k, buf, tbl) && rf_write(&out, tbl, k * CRH_HASH_SIZE);
         }
         if (fvx_close(&out) != FR_OK) ok = false; // a failed last flush must not replace the old reference
@@ -336,10 +336,10 @@ static bool rf_copy(const char* dst, FIL* src) {
     }
     bool ok = true;
     u64 size = fvx_size(src);
-    ShowProgress(0, size, "Copying the reference"); // restarts its clock: the time left was wrong
+    ShowProgress(0, size, STR_FIXER_REF_COPYING); // restarts its clock: the time left was wrong
     for (u64 done = 0; ok && (done < size); done += br)
         ok = (fvx_read(src, buf, RF_CHUNK, &br) == FR_OK) && br && rf_write(&out, buf, br) &&
-            ShowProgress(done + br, size, "Copying the reference");
+            ShowProgress(done + br, size, STR_FIXER_REF_COPYING);
     if (fvx_close(&out) != FR_OK) ok = false;
     free(buf);
     return rf_finish(tmp, dst, ok);
@@ -372,12 +372,13 @@ static RfKind rf_kind(FIL* f) {
 // it. Shows its own messages; true once the file is written.
 static bool rf_make(const char* image_path, const char* src_path, const RfHeads* img, RfHeads* ref,
                     RfSrc* src) {
-    char dst[FIX_PATH_MAX], why[128] = "Its headers cannot be read.", name[UTF_BUFFER_BYTESIZE(32)];
+    char dst[FIX_PATH_MAX], why[256], name[UTF_BUFFER_BYTESIZE(32)];
     CrhHeader crh;
     u8 parts = 0;
     FixerRef_PathOf(image_path, dst, sizeof(dst));
     TruncateString(name, src_path, 32, 8);
     bool from_cart = !strcmp(src_path, image_path);
+    snprintf(why, sizeof(why), "%s", STR_FIXER_REF_UNREADABLE);
     RfKind kind = rf_kind(&src->file);
     bool same = false;
     if ((kind == SRC_CRH) || (kind == SRC_IMAGE))
@@ -388,25 +389,23 @@ static bool rf_make(const char* image_path, const char* src_path, const RfHeads*
         same = rf_cia_open(&src->file, &src->c, ref) && rf_same(img, ref, false, &parts, why, sizeof(why));
         for (u32 i = 0; same && (i < RF_PARTS); i++) // each content as big as its partition
             if ((parts & (1u << i)) && (src->c.size[i] != (u64) img->ncsd.partitions[i].size * NCSD_MEDIA_UNIT)) {
-                snprintf(why, sizeof(why), "Content %lu: other size\n(another version?).", i);
+                snprintf(why, sizeof(why), STR_FIXER_REF_CIA_SIZE, i);
                 same = false;
             }
-        if (!src->c.offset[0]) snprintf(why, sizeof(why), "Not a CIA this fixer can read\n(no title key?).");
-    } else snprintf(why, sizeof(why), "Not a .3ds, .cci, .cia or .crh file.");
+        if (!src->c.offset[0]) snprintf(why, sizeof(why), "%s", STR_FIXER_REF_CIA_KEY);
+    } else snprintf(why, sizeof(why), "%s", STR_FIXER_REF_NOT_SUPPORTED);
     if (!same) {
-        ShowPrompt(false, "%s\nCannot be used as a reference:\n%s\n \nIt must be the same game,\nsame version.",
-            name, why);
+        ShowPrompt(false, STR_FIXER_REF_CANNOT_USE, name, why);
         return false;
     }
     if (!strcmp(src_path, dst)) return true; // already in place
     if (kind == SRC_CRH) return rf_copy(dst, &src->file);
     src->size = src->cia ? (u64) img->ncsd.size * NCSD_MEDIA_UNIT : fvx_size(&src->file);
-    if (!ShowPrompt(true, "%s\nMake the reference from it?\nReads %llu MB, a few minutes per GB.%s%s\n \nB stops it.",
-        name, src->size >> 20, fvx_qsize(dst) ? "\nIt replaces the reference made before." : "", from_cart ?
-        "\n \nOnly from a HEALTHY cartridge\nof the same game (Verify first):\na damaged one gives wrong hashes." : ""))
+    if (!ShowPrompt(true, STR_FIXER_REF_MAKE_ASK, name, src->size >> 20,
+        fvx_qsize(dst) ? STR_FIXER_REF_REPLACES : "", from_cart ? STR_FIXER_REF_HEALTHY_ONLY : ""))
         return false;
     if (!rf_build(dst, src, img, ref, parts)) {
-        ShowPrompt(false, "%s\nThe reference was not made\n(stopped, or SD card full?).", name);
+        ShowPrompt(false, STR_FIXER_REF_NOT_MADE, name);
         return false;
     }
     return true;
@@ -418,11 +417,11 @@ bool FixerRef_Make(const char* image_path, const char* src_path) {
     RfSrc* src = (RfSrc*) calloc(1, sizeof(RfSrc));
     bool ok = false;
     if (!img || !ref || !src) {
-        ShowPrompt(false, "Out of memory.");
+        ShowPrompt(false, "%s", STR_OUT_OF_MEMORY);
     } else if (!rf_image_heads(image_path, img)) {
-        ShowPrompt(false, "The cartridge headers do not read\nthe same twice: cannot check a reference.");
+        ShowPrompt(false, "%s", STR_FIXER_REF_HEADS_UNSTABLE);
     } else if (fvx_open(&src->file, src_path, FA_READ | FA_OPEN_EXISTING) != FR_OK) {
-        ShowPrompt(false, "Cannot open the file.");
+        ShowPrompt(false, "%s", STR_FIXER_REF_CANNOT_OPEN);
     } else {
         ok = rf_make(image_path, src_path, img, ref, src);
         fvx_close(&src->file);
@@ -434,19 +433,19 @@ bool FixerRef_Make(const char* image_path, const char* src_path) {
 }
 
 bool FixRef_Open(FixCtx* fx) {
-    char path[FIX_PATH_MAX], why[128];
+    char path[FIX_PATH_MAX], why[256];
     CrhHeader h = { 0 };
     RfHeads* img = (RfHeads*) malloc(sizeof(RfHeads));
     RfHeads* ref = (RfHeads*) malloc(sizeof(RfHeads));
     u8 parts = 0;
     bool ok = false, opened = false;
     FixerRef_PathOf(fx->path, path, sizeof(path));
-    if (!img || !ref) snprintf(why, sizeof(why), "Out of memory.");
+    if (!img || !ref) snprintf(why, sizeof(why), "%s", STR_OUT_OF_MEMORY);
     else if (!(opened = (fvx_open(&fx->ref_file, path, FA_READ | FA_OPEN_EXISTING) == FR_OK)))
-        snprintf(why, sizeof(why), "There is no reference file.\nMake one on the Reference page,\nor turn reference mode off.");
-    else if (!rf_crh_heads(&fx->ref_file, &h, ref)) snprintf(why, sizeof(why), "Not a valid reference file.");
+        snprintf(why, sizeof(why), "%s", STR_FIXER_REF_NO_FILE);
+    else if (!rf_crh_heads(&fx->ref_file, &h, ref)) snprintf(why, sizeof(why), "%s", STR_FIXER_REF_INVALID);
     else if (!rf_image_heads(fx->path, img))
-        snprintf(why, sizeof(why), "The cartridge headers do not read\nthe same twice.");
+        snprintf(why, sizeof(why), "%s", STR_FIXER_REF_HEADS_TWICE);
     else ok = rf_same(img, ref, true, &parts, why, sizeof(why));
     if (ok) {
         fx->ref_decrypt = rf_decrypt_bits(img, ref, parts);
@@ -458,7 +457,7 @@ bool FixRef_Open(FixCtx* fx) {
     } else {
         char name[UTF_BUFFER_BYTESIZE(40)];
         TruncateString(name, path, 40, 8);
-        ShowPrompt(false, "Reference mode: %s\n%s\n \nNothing was done.", name, why);
+        ShowPrompt(false, STR_FIXER_REF_MODE_FAILED, name, why);
         if (opened) fvx_close(&fx->ref_file);
     }
     free(img);

@@ -167,7 +167,7 @@ bool FixRescue_CopyGaps(FixCtx* fx) {
     for (u64 s = rs_next(fx, 0, n, false); s < n; s = rs_next(fx, s + 1, n, false))
         if (rs_gap(fx, &bad, s)) total += FIX_SECTOR; // for the progress bar
     FixerUI_SetUnit("unchecked areas", 0, 0);
-    FixerUI_SetStep("Copying the areas without a hash", 0, total);
+    FixerUI_SetStep(STR_FIXER_COPY_GAPS, 0, total);
     for (u64 s = 0; buf && (s < n) && !FixShouldStop(fx); ) {
         if (!rs_gap(fx, &bad, s)) { s = rs_next(fx, s + 1, n, false); continue; }
         u64 e = s;
@@ -179,7 +179,7 @@ bool FixRescue_CopyGaps(FixCtx* fx) {
             copied += len;
         }
         done += len;
-        FixerUI_SetStep("Copying the areas without a hash", min(done, total), total);
+        FixerUI_SetStep(STR_FIXER_COPY_GAPS, min(done, total), total);
         FixerUI_Tick();
         s = e;
     }

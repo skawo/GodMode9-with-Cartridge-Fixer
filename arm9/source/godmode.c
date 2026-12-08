@@ -1552,7 +1552,7 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
     int agbimport = (agbimportable) ? ++n_opt : -1;
     int setup = (setable) ? ++n_opt : -1;
     if (mount > 0) optionstr[mount-1] = (filetype & GAME_TMD) ? STR_MOUNT_CXI_NDS_TO_DRIVE : STR_MOUNT_IMAGE_TO_DRIVE;
-    if (corruptfix > 0) optionstr[corruptfix-1] = "Fix cartridge corruption";
+    if (corruptfix > 0) optionstr[corruptfix-1] = STR_FIXER_MENU;
     if (restore > 0) optionstr[restore-1] = STR_RESTORE_SYSNAND_SAFE;
     if (ebackup > 0) optionstr[ebackup-1] = STR_UPDATE_EMBEDDED_BACKUP;
     if (ncsdfix > 0) optionstr[ncsdfix-1] = STR_REBUILD_NCSD_HEADER;
@@ -1643,12 +1643,12 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
         char resume_desc[128];
         bool drop_resume = false;
         if (FixerHasResume(file_path, resume_desc, sizeof(resume_desc))) {
-            const char* opts[3] = { "Resume it", "Start a new pass", "Cancel" };
-            u32 choice = ShowSelectPrompt(3, opts, "An interrupted pass was found:\n%s", resume_desc);
+            const char* opts[3] = { STR_FIXER_RESUME_IT, STR_FIXER_NEW_PASS, STR_FIXER_CANCEL };
+            u32 choice = ShowSelectPrompt(3, opts, STR_FIXER_RESUME_FOUND, resume_desc);
             if ((choice == 0) || (choice == 3)) return 0;
             if (choice == 1) {
                 if (FixerRun(file_path, &fixer_cfg, true) == FIXRES_FAILED)
-                    ShowPrompt(false, "Corruption fixer failed.");
+                    ShowPrompt(false, "%s", STR_FIXER_FAILED);
                 return 0;
             }
             drop_resume = true; // once the new pass is really started
@@ -1661,7 +1661,7 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
 
         // the summary (and any error) is shown by the fixer itself
         if (FixerRun(file_path, &fixer_cfg, false) == FIXRES_FAILED)
-            ShowPrompt(false, "Corruption fixer failed:\nnot a valid NCSD image, or out of memory.");
+            ShowPrompt(false, "%s", STR_FIXER_FAILED_NCSD);
         return 0;
     }
     else if (user_select == decrypt) { // -> decrypt game file

@@ -6,10 +6,11 @@
 #include "hid.h"
 #include "timer.h"
 #include "command_ctr.h"
+#include "language.h"
 
 #define FIXERUI_REFRESH_MS  120
 #define FIXERUI_IDLE_WARN_S 3
-#define UI_LINE_MAX         80
+#define UI_LINE_MAX         160     // bytes: a row in UTF-8
 #define UI_GAP              4       // pixels between rows: the default font is small
 #define UI_BIG_X            108     // bottom screen: small text right of the big percentage
 #define UI_MAP_BOXES        ((SCREEN_WIDTH_MAIN - UI_MAP_X) / UI_MAP_STEP) // sector view: boxes that fit (a box may hold several sectors)
@@ -107,18 +108,29 @@ static void PRINTF_ARGS(7) ui_row(u16* screen, u32 width, u32 row, u32 x, u32 co
 
 // What a partition of a game cartridge holds.
 static const char* ui_part_name(u32 part) {
-    static const char* names[8] = { "the game", "the manual", "download play", "partition 3", "partition 4",
-        "partition 5", "New 3DS update", "system update" };
-    return (part < 8) ? names[part] : "?";
+    static const char* const* names[8] = { &STR_FIXER_UI_PART_GAME, &STR_FIXER_UI_PART_MANUAL,
+        &STR_FIXER_UI_PART_DLP, NULL, NULL, NULL, &STR_FIXER_UI_PART_N3DS, &STR_FIXER_UI_PART_SYSTEM };
+    static char other[UTF_BUFFER_BYTESIZE(24)];
+    if (part >= 8) return "?";
+    if (names[part]) return *names[part];
+    snprintf(other, sizeof(other), STR_FIXER_UI_PART_N, part);
+    return other;
+}
+
+const char* FixerMode_Label(u32 mode) {
+    return (mode == FIXMODE_RETRY) ? STR_FIXER_RETRY_BAD : (mode == FIXMODE_SCAN) ? STR_FIXER_SCAN_ONLY :
+        STR_FIXER_FULL_PASS;
 }
 
 // The engine's short block kinds, in words.
 static const char* ui_kind_name(const char* kind) {
-    static const char* names[][2] = { { "exthdr", "Game header" }, { "exefs_hdr", "Code header" },
-        { "romfs_hdr", "File system header" }, { "exefs", "Game code" }, { "l1", "File index" },
-        { "l2", "File index" }, { "l3", "Game files" }, { "ncch", "Partition" } };
+    static const struct { const char* kind; const char* const* name; } names[] = {
+        { "exthdr", &STR_FIXER_UI_KIND_EXTHDR }, { "exefs_hdr", &STR_FIXER_UI_KIND_EXEFS_HDR },
+        { "romfs_hdr", &STR_FIXER_UI_KIND_ROMFS_HDR }, { "exefs", &STR_FIXER_UI_KIND_EXEFS },
+        { "l1", &STR_FIXER_UI_KIND_INDEX }, { "l2", &STR_FIXER_UI_KIND_INDEX }, { "l3", &STR_FIXER_UI_KIND_L3 },
+        { "ncch", &STR_FIXER_UI_KIND_NCCH } };
     for (u32 i = 0; i < sizeof(names) / sizeof(names[0]); i++)
-        if (!strcmp(kind, names[i][0])) return names[i][1];
+        if (!strcmp(kind, names[i].kind)) return *names[i].name;
     return kind;
 }
 
@@ -208,20 +220,20 @@ static void draw_map(void) {
     u32 y = ui_y(M_MAP);
     DrawRectangle(MAIN_SCREEN, 0, y, SCREEN_WIDTH_MAIN, GetFontHeight(), COLOR_STD_BG);
     if (!ui_map_n) return;
-    DrawString(MAIN_SCREEN, "Sectors", 4, y, UI_DIM, COLOR_STD_BG);
+    DrawString(MAIN_SCREEN, STR_FIXER_UI_SECTORS, 4, y, UI_DIM, COLOR_STD_BG);
     for (u32 g = 0; g < ui_map_n; g++)
         DrawRectangle(MAIN_SCREEN, UI_MAP_X + (g * UI_MAP_STEP), y, UI_MAP_BOX_W, GetFontHeight(),
             (ui_map[g] == 2) ? UI_BAD : UI_GOOD);
 }
 
 static void draw_main(void) {
-    MAIN_ROW(M_PART, "Checking %s (partition %lu)", ui_part_name(ui_part), ui_part);
+    MAIN_ROW(M_PART, STR_FIXER_UI_CHECKING, ui_part_name(ui_part), ui_part);
     if (*ui_step) MAIN_ROW_C(M_UNIT, UI_WARN, "%s", ui_step);
-    else if (ui_total) MAIN_ROW_C(M_UNIT, UI_WARN, "%s: block %lu of %lu", ui_kind_name(ui_kind), ui_index + 1, ui_total);
+    else if (ui_total) MAIN_ROW_C(M_UNIT, UI_WARN, STR_FIXER_UI_BLOCK_N, ui_kind_name(ui_kind), ui_index + 1, ui_total);
     else MAIN_ROW_C(M_UNIT, UI_WARN, "%s", ui_kind_name(ui_kind));
-    MAIN_ROW_C(M_REFRESH, UI_DIM, "Refreshes sent: %lu", CTR_GetRefreshCount());
+    MAIN_ROW_C(M_REFRESH, UI_DIM, STR_FIXER_UI_REFRESHES, CTR_GetRefreshCount());
     if (!ui_unit.active) {
-        MAIN_ROW_C(M_STATUS, UI_DIM, "Reading and checking. A bad block is repaired here.");
+        MAIN_ROW_C(M_STATUS, UI_DIM, "%s", STR_FIXER_UI_READING);
         for (u32 r = M_RETRY; r < M_BLANK4; r++) if (r != M_MAP) MAIN_ROW(r, " ");
         ui_map_n = 0;
         draw_map();
@@ -229,21 +241,21 @@ static void draw_main(void) {
     }
     MAIN_ROW_C(M_STATUS, ui_unit.confirm_left ? UI_GOOD : COLOR_STD_FONT, "%s", ui_status);
     // fits the bottom screen even at the highest limits (100000 tries, 10000 identical reads)
-    if (ui_unit.stuck) MAIN_ROW(M_RETRY, "Tries %lu of %lu, same wrong data %lu/%lu", ui_unit.attempt,
+    if (ui_unit.stuck) MAIN_ROW(M_RETRY, STR_FIXER_UI_TRIES_STUCK, ui_unit.attempt,
         ui_unit.retry_limit, ui_unit.stuck, ui_unit.stuck_max);
-    else MAIN_ROW(M_RETRY, "Tries %lu of %lu", ui_unit.attempt, ui_unit.retry_limit);
-    if (ui_unit.confirm_left) MAIN_ROW_C(M_INFO, UI_GOOD, "Making sure: %lu good reads to go", ui_unit.confirm_left);
-    else if (ui_map_n) MAIN_ROW_C(M_INFO, ui_unit.captured ? UI_GOOD : COLOR_STD_FONT, "Wrong sectors: %lu of %lu%s",
-        ui_unit.unstable, ui_unit.nsec, ui_unit.captured ? "  (right data saved)" : "");
-    else MAIN_ROW_C(M_INFO, ui_unit.captured ? UI_GOOD : COLOR_STD_FONT, "Sectors that change: %lu%s",
-        ui_unit.unstable, ui_unit.captured ? "  (right data saved)" : "");
+    else MAIN_ROW(M_RETRY, STR_FIXER_UI_TRIES, ui_unit.attempt, ui_unit.retry_limit);
+    if (ui_unit.confirm_left) MAIN_ROW_C(M_INFO, UI_GOOD, STR_FIXER_UI_MAKING_SURE, ui_unit.confirm_left);
+    else if (ui_map_n) MAIN_ROW_C(M_INFO, ui_unit.captured ? UI_GOOD : COLOR_STD_FONT, STR_FIXER_UI_WRONG_SECTORS,
+        ui_unit.unstable, ui_unit.nsec, ui_unit.captured ? STR_FIXER_UI_RIGHT_SAVED : "");
+    else MAIN_ROW_C(M_INFO, ui_unit.captured ? UI_GOOD : COLOR_STD_FONT, STR_FIXER_UI_CHANGING,
+        ui_unit.unstable, ui_unit.captured ? STR_FIXER_UI_RIGHT_SAVED : "");
     draw_map();
     if (!ui_map_n) MAIN_ROW(M_LEGEND, " ");
-    else if (ui_map_per > 1) MAIN_ROW_C(M_LEGEND, UI_DIM, "One box: %lu sectors. Green right, red wrong.", ui_map_per);
-    else MAIN_ROW_C(M_LEGEND, UI_DIM, "One box per sector. Green right, red wrong.");
+    else if (ui_map_per > 1) MAIN_ROW_C(M_LEGEND, UI_DIM, STR_FIXER_UI_LEGEND_N, ui_map_per);
+    else MAIN_ROW_C(M_LEGEND, UI_DIM, "%s", STR_FIXER_UI_LEGEND_1);
     if (ui_unit.attempt > ui_unit.retry_limit)
-        MAIN_ROW_C(M_SKIP, UI_WARN, ui_cfg.autoskip ? "Retry limit reached: skipping." :
-            "%lu tries done. Hold Y to skip this block.", ui_unit.retry_limit);
+        MAIN_ROW_C(M_SKIP, UI_WARN, ui_cfg.autoskip ? STR_FIXER_UI_SKIPPING : STR_FIXER_UI_HOLD_Y,
+            ui_unit.retry_limit);
     else MAIN_ROW(M_SKIP, " ");
 }
 
@@ -291,33 +303,33 @@ static void draw_times(u64 elapsed, u64 idle_ms) {
     ui_hms(el, sizeof(el), elapsed);
     draw_bar(pct);
     draw_big_pct(pct);
-    if (idle_ms >= FIXERUI_IDLE_WARN_S * 1000) ALT_ROW_AT(A_BIG, UI_BIG_X, UI_BAD, "NO ANSWER FOR %llus", idle_ms / 1000);
-    else ALT_ROW_AT(A_BIG, UI_BIG_X, COLOR_STD_FONT, "Time left  ~%s", left);
-    ALT_ROW_AT(A_BIG2, UI_BIG_X, UI_DIM, "Elapsed     %s  %c", el, spin[ui_spin & 3]);
+    if (idle_ms >= FIXERUI_IDLE_WARN_S * 1000) ALT_ROW_AT(A_BIG, UI_BIG_X, UI_BAD, STR_FIXER_UI_NO_ANSWER, idle_ms / 1000);
+    else ALT_ROW_AT(A_BIG, UI_BIG_X, COLOR_STD_FONT, STR_FIXER_UI_TIME_LEFT, left);
+    ALT_ROW_AT(A_BIG2, UI_BIG_X, UI_DIM, STR_FIXER_UI_ELAPSED, el, spin[ui_spin & 3]);
 }
 
 static void draw_alt(u64 elapsed, u64 idle_ms) {
     const u32* n = ui_st.n;
     u32 bad = FixerStats_Bad(&ui_st);
     if (*ui_step) ALT_ROW_C(A_PASS, UI_WARN, "%s", ui_step);
-    else if (ui_pass_total) ALT_ROW(A_PASS, "Pass %lu of %lu: %s", ui_pass_no, ui_pass_total, FixerMode_Name(ui_mode));
-    else ALT_ROW(A_PASS, "Pass %lu (until stable): %s", ui_pass_no, FixerMode_Name(ui_mode));
+    else if (ui_pass_total) ALT_ROW(A_PASS, STR_FIXER_UI_PASS_N, ui_pass_no, ui_pass_total, FixerMode_Label(ui_mode));
+    else ALT_ROW(A_PASS, STR_FIXER_UI_PASS_STABLE, ui_pass_no, FixerMode_Label(ui_mode));
     ALT_ROW_C(A_PART, UI_DIM, "%s, %s", ui_part_name(ui_part), ui_kind_name(ui_kind));
     draw_times(elapsed, idle_ms);
     // a retry pass reads the hash tables on top of its list: only the list counts here
-    ALT_ROW_C(A_OK, UI_GOOD, "Right at once:   %lu blocks", (ui_mode == FIXMODE_RETRY) ? ui_st.ok_listed : n[UR_OK]);
-    ALT_ROW_C(A_FIXED, UI_GOOD, "Repaired:        %lu", n[UR_FIXED]);
-    ALT_ROW_C(A_RESCUED, n[UR_RESCUED] ? UI_WARN : COLOR_STD_FONT, "Right data saved, cart still bad: %lu",
+    ALT_ROW_C(A_OK, UI_GOOD, STR_FIXER_UI_RIGHT_AT_ONCE, (ui_mode == FIXMODE_RETRY) ? ui_st.ok_listed : n[UR_OK]);
+    ALT_ROW_C(A_FIXED, UI_GOOD, STR_FIXER_UI_REPAIRED, n[UR_FIXED]);
+    ALT_ROW_C(A_RESCUED, n[UR_RESCUED] ? UI_WARN : COLOR_STD_FONT, STR_FIXER_UI_RESCUED,
         n[UR_RESCUED]);
-    ALT_ROW_C(A_BAD, bad ? UI_BAD : COLOR_STD_FONT, "Still bad:       %lu", bad);
-    ALT_ROW_C(A_DETAIL, UI_DIM, "  skipped %lu, stuck %lu, not checkable %lu", n[UR_SKIPPED], n[UR_UNFIXABLE],
+    ALT_ROW_C(A_BAD, bad ? UI_BAD : COLOR_STD_FONT, STR_FIXER_UI_STILL_BAD, bad);
+    ALT_ROW_C(A_DETAIL, UI_DIM, STR_FIXER_UI_DETAIL, n[UR_SKIPPED], n[UR_UNFIXABLE],
         n[UR_UNVERIFIABLE]);
-    ALT_ROW_C(A_XFER, UI_DIM, "  other %lu, read errors %lu", n[UR_SHORT] + n[UR_UNREADABLE] + n[UR_SCAN_BAD],
+    ALT_ROW_C(A_XFER, UI_DIM, STR_FIXER_UI_XFER, n[UR_SHORT] + n[UR_UNREADABLE] + n[UR_SCAN_BAD],
         ui_st.transfer_errors);
-    ALT_ROW_C(A_CFG, UI_DIM, "Tries %lu  Rescue copy %s  Reference %s", ui_cfg.retries_before_skip,
-        ui_cfg.rescue ? "on" : "off", ui_cfg.reference ? "on" : "off");
-    ALT_ROW(A_HELP1, "B: stop (progress is kept)");
-    ALT_ROW_C(A_HELP2, UI_DIM, "Hold Y: skip a block. The lid can be closed.");
+    ALT_ROW_C(A_CFG, UI_DIM, STR_FIXER_UI_CFG, ui_cfg.retries_before_skip,
+        ui_cfg.rescue ? STR_FIXER_ON : STR_FIXER_OFF, ui_cfg.reference ? STR_FIXER_ON : STR_FIXER_OFF);
+    ALT_ROW(A_HELP1, "%s", STR_FIXER_UI_HELP_B);
+    ALT_ROW_C(A_HELP2, UI_DIM, "%s", STR_FIXER_UI_HELP_Y);
 }
 
 void FixerUI_Tick(void) {
