@@ -533,9 +533,18 @@ static void ff_history(FixCtx* fx, bool completed) {
     ff_append(fx, "history.txt", line, strlen(line));
     ff_report(fx, "\n%s", line);
 
+    // the final prompt: the first pass of the run on a line, the others summed up
+    if (strstr(fx->summary, "Pass ")) {
+        if (!fx->later_first) fx->later_first = fx->pass_no;
+        fx->later_fixed += n[UR_FIXED];
+        fx->later_stopped = !completed;
+        return;
+    }
+    // GodMode9 does not wrap a prompt: every line stays within the bottom screen (53 characters)
+    const char* mode = (fx->mode == FIXMODE_RETRY) ? "retry" : (fx->mode == FIXMODE_SCAN) ? "scan" : "full";
     u32 len = strlen(fx->summary);
     snprintf(fx->summary + len, sizeof(fx->summary) - len, "Pass %lu (%s): %lu fixed, %lu bad%s\n",
-        fx->pass_no, FixerMode_Name(fx->mode), n[UR_FIXED], FixerStats_Bad(&fx->st), completed ? "" : " (stopped)");
+        fx->pass_no, mode, n[UR_FIXED], FixerStats_Bad(&fx->st), completed ? "" : " (stopped)");
 }
 
 void FixFiles_EndPass(FixCtx* fx, bool completed) {
@@ -557,10 +566,22 @@ void FixFiles_EndPass(FixCtx* fx, bool completed) {
     ff_flush(fx);
 }
 
+// Short enough for one prompt (GodMode9 cuts at 512 characters) whatever the number
+// of passes, and no line wider than the bottom screen (it does not wrap).
 u32 FixFiles_History(FixCtx* fx, char* out, u32 out_size) {
-    char name[48], sd[64] = { 0 };
+    char name[48], sd[64] = { 0 }, later[96] = { 0 }, bad[80] = { 0 };
+    u32 still = FixerStats_Bad(&fx->st), seen = fx->st.n[UR_RESCUED];
     snprintf(name, sizeof(name), "report_%s.txt", fx->stamp);
+    char span[24];
+    if (fx->later_first == fx->pass_no) snprintf(span, sizeof(span), "Pass %lu", fx->pass_no);
+    else snprintf(span, sizeof(span), "Passes %lu-%lu", fx->later_first, fx->pass_no);
+    if (fx->later_first)
+        snprintf(later, sizeof(later), "%s: %lu fixed, up to %lu tries\n%s", span, fx->later_fixed,
+            fx->cfg.retries_before_skip, fx->later_stopped ? "The last pass was stopped.\n" : "");
+    if (still && seen) snprintf(bad, sizeof(bad), "Still bad: %lu, %lu of them %s\n", still, seen,
+        fx->rescue_on ? "saved in rescue.3ds" : "read right once");
+    else if (still && fx->later_first) snprintf(bad, sizeof(bad), "Still bad: %lu\n", still);
     if (fx->sd_errors) snprintf(sd, sizeof(sd), "SD CARD: %lu file writes failed (full?)\n", fx->sd_errors);
-    return snprintf(out, out_size, "%s%sDetails: %s/\n%s", fx->summary, sd, fx->dir + 3,
+    return snprintf(out, out_size, "%s%s%s%sDetails: %s/\n%s", fx->summary, later, bad, sd, fx->dir + 3,
         (fx->cfg.log && *fx->stamp) ? name : "history.txt");
 }
