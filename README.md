@@ -6,6 +6,8 @@ This fork of GodMode 9 has been edited to make more extensive use of this functi
 
 <h2>Warning: This is EXPERIMENTAL software. This might not fix your cartridge, and while it shouldn't make them worse, there are no guarantees.</h2>
 
+This is version 2.1.0. What changed since 2.00 is listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## Usage
 
 1. Install **Luma CFW** if it is not already installed.
@@ -95,6 +97,8 @@ If you're experiencing an issue while playing the game, then it's not related to
 
    Then relaunch it.
 
+If a pass was stopped earlier (B, flat battery, power cut), you are asked whether to resume it.
+
 ### After the repair process finishes
 
 1. Return to:
@@ -120,7 +124,7 @@ If verification succeeds, the repair is complete. To help the cartridge stays fi
 3. Select the CartRefresher lua script, and follow the prompts on-screen.
 
 
-If verification still fails, run **Fix cartridge corruption** again. Some cartridges require multiple repair passes before they become stable.
+If verification still fails, run **Fix cartridge corruption** again with the mode **Retry bad blocks**: it only reads the blocks the last pass left bad. Some cartridges require multiple repair passes before they become stable.
 
 If verification persistently fails, and fixed chunk/unfixable chunk plateaus, **try leaving the cartridge inserted into the console on the Home Menu in Sleep Mode for a day, then try running the process again.**
 
@@ -128,47 +132,49 @@ If verification persistently fails, and fixed chunk/unfixable chunk plateaus, **
 
 ## Options
 
-Selecting **Fix cartridge corruption** opens a pre-flight screen where the behaviour is configured:
+Selecting **Fix cartridge corruption** opens a pre-flight screen with three pages (**L/R** to switch).
 
+Pass:
+- **Mode** - Full pass, Retry bad blocks (only the blocks the last pass left bad), or Scan only (lists the bad blocks, fixes nothing).
+- **Passes** - passes in a row: 1, 2, 3, 5, 10, or Until stable. Passes after the first only retry the bad blocks. Until stable keeps going while passes repair blocks. After a pass that repairs fewer than 1 block in 20, the retry and stuck limits double (up to 10000 and 1000). It stops after 5 passes in a row at those limits that repair nothing, or after 50 passes.
+- **Rescue image** - save every verified block to the SD card (see below).
 - **Autoskip bad blocks** - automatically skip a block once the retry limit is reached.
-- **Write fix report** - save a log of fixed/unfixable blocks to `gm9/out/fix_report_*.txt`.
-- **Refresh on every read** - perform a refresh on every block read (not recommended; very slow).
+- **Write report** - write a report of the pass as it goes.
+- **When done** - nothing, blink the notification LED (red if blocks are still bad, green if not), or power off.
+
+Advanced:
 - **Retry limit** - re-reads before a block is offered for skipping (or auto-skipped). Presets:
   100 (Fast), 250, 500 (Default), 1000 (Patient), 2500 (Very patient), 10000 (Extreme).
+  Re-reading only 2 of a block's 8 sectors counts as a quarter.
 - **Stuck limit** - identical failed reads before a block is declared unfixable. Presets:
   25, 50 (Default), 100, 200.
+- **Confirm reads** - good re-reads, without refresh as the game reads, before a repaired block counts as fixed (default 5).
+- **Refresh on every read** - perform a refresh on every block read (not recommended; very slow).
+- **Debug log** - a detailed log, for testing.
+
+Reference: see [Reference mode](#reference-mode).
 
 Controls: **UP/DOWN** select, **LEFT/RIGHT** change/toggle, **A** start, **B** cancel,
-**X** reset to defaults. During the fix, **B** aborts the fix and holding **Y** skips a
+**X** reset to defaults. During the fix, **B** stops the pass (it can be resumed) and holding **Y** skips a
 block once the retry limit is exceeded. The chosen settings are remembered in
 `gm9/out/fixer.cfg` and reused next time.
 
+Everything else goes to `SD:/gm9/out/fixer/<game>/`: the reports, `history.txt` (one line per pass), `bad.txt` (the blocks still bad) and the rescue image.
+
 ## Tracking Repair Progress
 
-To determine whether the cartridge is improving, observe the "unfixable chunks" number. This number is increased whenever a chunk cannot be fixed, or whenever it's manually skipped.
+To determine whether the cartridge is improving, observe the "Still bad" number on the bottom screen, or `history.txt`.
 
 Compare the number after each repair pass:
 
    - If the number of bad blocks decreases after each run, the cartridge is improving. Continue the repair process.
    - If the number of bad blocks does not decrease after **2–3 attempts**, those blocks are likely permanent and probably will not improve with additional runs.
 
-1. Enable **Write fix report** in the pre-flight screen to log progress:
+<b>This will take a while. As in, it can take more than a day for heavily corrupted carts. You can close the 3DS while this is happening.</b><br>​ The time it takes to restore a cartridge depends on how corrupted it is. The time left shown in the program is based on the speed so far, so it grows when the fixer reaches bad blocks. You will also likely have to run the process multiple times before it fully stabilises - each subsequent run should take less time, though.
 
-   ```text
-   Fix cartridge corruption
-   ```
+As long as the tries go up, the program is doing its thing. The top screen shows one box per sector of the block when it knows which ones are wrong (green right, red wrong). If the cartridge keeps giving the same wrong data, the refresh function isn't helping and that block will be declared unfixable after the **Stuck limit** (default 50). You can try enabling **Refresh on every read** in the pre-flight screen to see if it helps that block recover. 
 
-2. A log of bad blocks will be created at:
-
-   ```text
-   SD:/gm9/out/
-   ```
-
-<b>This will take a while. As in, it can take more than a day for heavily corrupted carts. You can close the 3DS while this is happening.</b><br>​ The time it takes to restore a cartridge depends on how corrupted it is. The ETA shown in the program assumes all blocks will pass on first try - it does not show how long the fixing will actually take. You will also likely have to run the process multiple times before it fully stabilises - each subsequent run should take less time, though.
-
-As long as the "Current hash" value is changing, the program is doing its thing. If "Current hash" stops updating, the refresh function has stopped working and that block will be skipped after the **Stuck limit** without change (default 50). You can try enabling **Refresh on every read** in the pre-flight screen to see if it helps that block recover. 
-
-There is a possibility that a block will never fix itself despite 'current hash' continuing to update - after the configured **Retry limit** (default 500), an option to skip fixing the current chunk (by holding Y) is provided. That being said, it can take many more retries to fix a chunk, so only skip the chunk if you're sure it's stuck.
+There is a possibility that a block will never fix itself despite its data continuing to change - after the configured **Retry limit** (default 500), an option to skip fixing the current chunk (by holding Y) is provided. That being said, it can take many more retries to fix a chunk, so only skip the chunk if you're sure it's stuck.
 
 <b>Though not proven, I am not sure that simply inserting the cartridge into the console ocassionally is enough to preserve its longevity: to be safe, I think the console should actually go through all the data blocks at least once. Running the GodMode9 verify function periodically (every couple years or so) should extend the cartridge's longevity.</b>
 
@@ -190,6 +196,20 @@ Less often mentioned, but still pop up quite frequently:
 - Tomodachi Life
 - Yokai Watch
 
+## Rescue image
+
+With **Rescue image** on, every block whose hash matches is saved to `rescue.3ds`, even if the cartridge never reads it right twice in a row. `rescue.txt` says how much of it is verified; run more passes to fill the rest. Once complete, it is a verified copy of your own cartridge, which GodMode9 can turn into a CIA. It needs as much free space as the cartridge size (a 4 GB cartridge does not fit on FAT32).
+
+The rescue image also helps later passes: a block saved there only needs its wrong sectors re-read.
+
+## Reference mode
+
+If you have a dump of the same game in the same version (`.3ds`, `.cci`, `.cia`) or a `.crh` file, the fixer can use it to know the right hash of every 512-byte sector. It then re-reads only the wrong sectors, which is much faster, and keeps the sectors that read right for the next pass. Nothing from the reference is written to the cartridge.
+
+To make one, go to the Reference page and choose **Make it from a file**, or **Make it from this cartridge** (only with a healthy cartridge that passes Verify). This writes `gm9/out/<cartridge>.crh` and turns reference mode on. The title ID, size, partitions and headers are compared first.
+
+With a reference, the blocks under a RomFS hash table block that never reads right can still be checked, and that table block is rebuilt in the rescue image (`REBUILT` in the report).
+
 <b>Credits:</b><br>
 Skawo - Programming<br>
 themmj - Rebasing to newest GodMode9<br>
@@ -197,6 +217,8 @@ glauberlima - Bug fixes<br>
 RoadrunnerWMC - Help<br>
 Pleasehelpme2 - Testing<br>
 BreadLoaf - Testing<br>
+Shirowwww - v2.1.0<br>
+noctis - Ideas from their fork (sector hashes, plain-read confirmation)<br>
 
 <br><br><br><br><br><br><br><br>Original readme follows below.<br><br><br><br><br><br><br><br>
 # ![GodMode9](https://github.com/d0k3/GodMode9/blob/master/resources/logo.png)

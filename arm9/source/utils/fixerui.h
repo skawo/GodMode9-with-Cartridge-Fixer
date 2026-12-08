@@ -1,34 +1,44 @@
 #pragma once
 
 #include "common.h"
-#include "gameutil.h"
+#include "fixer.h"
 
-// Dashboard for the cartridge fixer, rendered on ALT_SCREEN (the screen the
-// fixer/progress UI does not use). Renders incrementally and is time-throttled.
+// Screens of the cartridge fixer. The engine only sets state; FixerUI_Tick()
+// draws, at most every FIXERUI_REFRESH_MS and only what changed (drawing used
+// to cost more than reading the cartridge).
 
-// Modal pre-flight screen: shows instructions and lets the user configure
-// FixerConfig. Returns true to start, false if cancelled.
-bool FixerUI_Preflight(const char* path, FixerConfig* cfg);
+// Pre-flight settings screen. `retry_count`: blocks listed by the last pass
+// (0: no retry mode). Returns true to start, false if cancelled.
+bool FixerUI_Preflight(const char* path, FixerConfig* cfg, u32 retry_count);
 
-typedef enum {
-    FIXERUI_PHASE_IDLE = 0,
-    FIXERUI_PHASE_OPEN,
-    FIXERUI_PHASE_HEADERS,
-    FIXERUI_PHASE_EXT_HASH,
-    FIXERUI_PHASE_EXEFS_HASH,
-    FIXERUI_PHASE_ROMFS_HASH,
-    FIXERUI_PHASE_EXEFS,
-    FIXERUI_PHASE_ROMFS,
-    FIXERUI_PHASE_DONE,
-} FixerUiPhase;
+// Repair state of the block in hand (active = false: block view cleared).
+typedef struct {
+    bool active;
+    bool captured;          // right data seen at least once
+    u32 attempt;
+    u32 retry_limit;
+    u32 stuck, stuck_max;
+    u32 unstable;           // sectors still wrong (or that change between reads)
+    u32 confirm_left;
+    const u8* bad;          // per sector, 1 while wrong (NULL: not known)
+    u32 nsec;
+    const char* status;
+} FixerUiUnitState;
 
 void FixerUI_Begin(void);
 void FixerUI_End(void);
-void FixerUI_SetPhase(FixerUiPhase phase);
-void FixerUI_SetSub(u32 cur, u32 total);
-void FixerUI_SetCounts(u32 fixed, u32 bad);
-void FixerUI_SetFlags(bool autoskip, bool log, bool refresh_every_read);
-void FixerUI_SetLimits(u32 retry, u32 stuck);
+void FixerUI_SetConfig(const FixerConfig* cfg);
+void FixerUI_SetPass(u32 pass_no, u32 pass_total, u32 mode);
+void FixerUI_SetPart(u32 part);
+void FixerUI_SetUnit(const char* kind, u32 index, u32 total);
+void FixerUI_SetStats(const FixerStats* st);
+void FixerUI_SetUnitState(const FixerUiUnitState* s);
+// A step outside the pass proper (what = NULL: back to the pass), with its own
+// progress bar and time left.
+void FixerUI_SetStep(const char* what, u64 done, u64 total);
 void FixerUI_Heartbeat(void);
 void FixerUI_Tick(void);
 u32  FixerUI_MaxTickMs(void);
+
+// Text at twice the font size (ASCII only, clipped to the screen).
+void FixerUI_DrawBig(u16* screen, const char* str, int x, int y, u32 color, u32 bgcolor);

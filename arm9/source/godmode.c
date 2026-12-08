@@ -47,8 +47,6 @@
 #endif
 
 extern int refresh_call_every;
-extern int bad_chunks;
-extern int fixed_chunks;
 
 typedef struct {
     char path[256];
@@ -158,7 +156,7 @@ u32 SplashInit(const char* modestr) {
         "--------------------------------", "https://github.com/d0k3/GodMode9",
         "Releases:", "https://github.com/d0k3/GodMode9/releases/", // this won't fit with a 8px width font
         "Hourlies:", "https://d0k3.secretalgorithm.com/");
-    DrawStringF(TOP_SCREEN, 0, 0, COLOR_STD_FONT, COLOR_STD_BG, "Cartridge Fixer Fork v2.00 by Skawo, glauberlima. \nThanks to Pleasehelpme2, BreadLoaf, themmj, voltar324.%s",
+    DrawStringF(TOP_SCREEN, 0, 0, COLOR_STD_FONT, COLOR_STD_BG, "Cartridge Fixer Fork v" FIXER_VERSION " by Skawo, glauberlima, Shirowwww.\nThanks to Pleasehelpme2, BreadLoaf, themmj, voltar324, noctis.%s",
 #ifdef FIXER_SIM
         "\n*** SIM BUILD ***"
 #else
@@ -1637,29 +1635,33 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
         }
 
         // Start from the saved settings (falling back to built-in defaults); the
-        // pre-flight screen is the single source of truth.
+        // pre-flight screen is the single source of truth. A resumed pass uses
+        // its own settings, these only if its resume file turns out unusable.
         FixerCfg_Load(&fixer_cfg);
-        if (!FixerUI_Preflight(file_path, &fixer_cfg))
+
+        // An interrupted pass (B, battery, power cut) can go on where it stopped.
+        char resume_desc[128];
+        bool drop_resume = false;
+        if (FixerHasResume(file_path, resume_desc, sizeof(resume_desc))) {
+            const char* opts[3] = { "Resume it", "Start a new pass", "Cancel" };
+            u32 choice = ShowSelectPrompt(3, opts, "An interrupted pass was found:\n%s", resume_desc);
+            if ((choice == 0) || (choice == 3)) return 0;
+            if (choice == 1) {
+                if (FixerRun(file_path, &fixer_cfg, true) == FIXRES_FAILED)
+                    ShowPrompt(false, "Corruption fixer failed.");
+                return 0;
+            }
+            drop_resume = true; // once the new pass is really started
+        }
+
+        if (!FixerUI_Preflight(file_path, &fixer_cfg, FixerRetryCount(file_path)))
             return 0;
         FixerCfg_Save(&fixer_cfg);
+        if (drop_resume) FixerDropResume(file_path);
 
-        refresh_call_every = fixer_cfg.refresh_every_read ? 0 : 10000;
-
-        u32 fixres = AttemptFixNcsdFile(file_path, fixer_cfg.log, fixer_cfg.autoskip);
-        if (fixres == 0) {
-            if (!bad_chunks)
-                ShowPrompt(false, "Finished.\n\n%d fixed chunks,\n0 unfixable chunks.\n\nRun verify.", fixed_chunks);
-            else
-                ShowPrompt(false, "Finished.\n\n%d fixed chunks,\n%d unfixable chunks.", fixed_chunks, bad_chunks);
-        }
-        else if ((fixres == FIXRES_CART_STOPPED) || (fixres == FIXRES_HEADER_FAILED)) {
-            // the specific "stopped responding" / "cannot read header" message was already shown
-        }
-        else
-            ShowPrompt(false, "Corruption fixer failed.");
-
-        refresh_call_every = 10000;
-
+        // the summary (and any error) is shown by the fixer itself
+        if (FixerRun(file_path, &fixer_cfg, false) == FIXRES_FAILED)
+            ShowPrompt(false, "Corruption fixer failed:\nnot a valid NCSD image, or out of memory.");
         return 0;
     }
     else if (user_select == decrypt) { // -> decrypt game file

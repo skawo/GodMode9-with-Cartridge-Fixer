@@ -40,3 +40,6 @@ bool CTR_SetSecKey(u32 value);
 bool CTR_SetSecSeed(const u32* seed, bool flag);
 
 bool CTR_SendCommand(const u32 command[4], u32 pageSize, u32 blocks, u32 latency, void* buffer);
+
+// Set when the last CTR_SendCommand() got fewer bytes than asked (no time-out).
+extern bool ctr_xfer_short;

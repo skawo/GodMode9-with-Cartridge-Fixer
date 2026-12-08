@@ -42,6 +42,8 @@ static inline bool ctr_timeout_hit(CtrTimeout* t, u32 count) {
     return (ms >= CTR_CMD_TIMEOUT_MS);
 }
 
+bool ctr_xfer_short = false;
+
 bool CTR_SetSecKey(u32 value) {
     REG_CTRCARDSECCNT |= ((value & 3) << 8) | 4;
     CtrTimeout to = { timer_start(), 0, 0 };
@@ -250,8 +252,10 @@ bool CTR_SendCommand(const u32 command[4], u32 pageSize, u32 blocks, u32 latency
     }
 #endif
 
-    // Only a genuine stall (watchdog) counts as a failure. A short/early-cleared
+    // Only a genuine stall (watchdog) counts as a failure here. A short/early-cleared
     // transfer is the pre-existing "pull CS high" case that the original code
-    // always treated as success; flagging it broke secure-init and verify.
+    // always treated as success; flagging it for every command broke secure-init
+    // and verify, so data reads check ctr_xfer_short themselves (CTR_CmdReadData).
+    ctr_xfer_short = !timed_out && (count < transferLength);
     return !timed_out;
 }
