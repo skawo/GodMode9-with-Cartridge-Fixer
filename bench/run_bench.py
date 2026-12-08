@@ -212,7 +212,7 @@ def sc_stuck_l3(b, name):
     info = r.text("rescue.txt") or ""
     b.check(name, "%010X" % u["abs_offset"] in info, "rescue.txt ne liste pas le bloc manquant")
     return "bloc declare UNFIXABLE apres %s, seul ecart de l'image de secours = ce bloc" % (
-        re.search(r"attempts \d+", r.glob_text("report_")) or ["?"])[0]
+        re.search(r"tries \d+", r.glob_text("report_")) or ["?"])[0]
 
 
 def sc_code_heal(b, name):
@@ -223,7 +223,7 @@ def sc_code_heal(b, name):
     r = b.run(sd, sim=[fault("heal", off, 3 * SECTOR, 400, 30)])
     b.common(name, r)
     rep = r.glob_text("report_")
-    m = re.search(r"FIXED\s+exefs p0 #0 .*attempts (\d+) \(full (\d+), sectors (\d+)\)", rep)
+    m = re.search(r"FIXED\s+exefs p0 #0 .*reads (\d+) \(whole block (\d+), single sectors (\d+)\)", rep)
     b.check(name, m is not None, "le .code n'est pas FIXED : %s" % rep[-600:])
     b.check(name, r.result == 0, "resultat %X" % r.result)
     if not m:
@@ -253,7 +253,7 @@ def sc_code_flaky(b, name):
 
 def report_line(rep, verdict, unit):
     """Detail of a unit's line in the report: (attempts, full, sectors, near misses) or None."""
-    m = re.search(r"%s\s+%s .*attempts (\d+) \(full (\d+), sectors (\d+)\).*near misses (\d+)" %
+    m = re.search(r"%s\s+%s .*reads (\d+) \(whole block (\d+), single sectors (\d+)\).*near misses (\d+)" %
                   (verdict, re.escape(unit)), rep)
     return tuple(int(x) for x in m.groups()) if m else None
 
@@ -413,7 +413,8 @@ def sc_retry(b, name):
     c = r.counts()
     hdr = sum(1 for k in b.units if k[0] not in ("l3", "exefs_file"))
     b.check(name, "retry bad blocks" in r.history()[-1], "mode : %s" % r.history()[-1])
-    b.check(name, c["unfixable"] == 1 and c["ok"] == hdr, "comptes %s (attendu ok=%d)" % (c, hdr))
+    tables = "ok 0 (+%d hash table blocks)" % hdr  # en retry, "ok" ne compte que la liste
+    b.check(name, c["unfixable"] == 1 and tables in r.history()[-1], "comptes %s (attendu %s)" % (c, tables))
     return "passe de reprise : seulement le bloc liste + les %d tables/en-tetes, %d lectures carte" % (
         hdr, r.stats["reads"])
 
@@ -451,7 +452,8 @@ def sc_resume_retry(b, name):
     c = r.counts()
     b.check(name, "retry bad blocks" in r.history()[-1] and "completed" in r.history()[-1],
             "historique : %s" % r.history()[-1])
-    b.check(name, c["unfixable"] == 2 and c["ok"] == hdr, "comptes %s (attendu ok=%d, unfixable=2)" % (c, hdr))
+    tables = "ok 0 (+%d hash table blocks)" % hdr
+    b.check(name, c["unfixable"] == 2 and tables in r.history()[-1], "comptes %s (attendu %s, unfixable=2)" % (c, tables))
     return "passe retry interrompue puis reprise : reprend la liste, chaque bloc compte une fois"
 
 
@@ -558,20 +560,51 @@ def sc_retry_no_list(b, name):
     return "passe retry sans liste de blocs faux : passe complete a la place"
 
 
+def final_prompt(r):
+    """Texte de l'ecran de fin (GodMode9 le coupe a 511 caracteres)."""
+    m = re.search(r"PROMPT: ((?:Finished|Fixing|Cartridge).*?)\nBENCH: LED period 0", r.out, re.S)
+    return m.group(1) if m else ""
+
+
+def limits(line):
+    return int(re.search(r"retry limit (\d+)", line).group(1))
+
+
 def sc_until_stable(b, name):
     sd = b.fresh_sd(name)
     u = b.unit("l3", 0, 600)
     sims = [fault("stuckheal", u["abs_offset"], u["size"], 700)]
     r = b.run(sd, cfg="passes=0", sim=sims)
     b.common(name, r)
-    b.check(name, len(r.history()) == 2 and r.result == 1, "jusqu'a stabilite : %d passes, resultat %X" %
-            (len(r.history()), r.result))
+    h = r.history()
+    tries = [limits(x) for x in h]
+    b.check(name, r.result == 0 and 2 < len(h) < 20, "jusqu'a stabilite : %d passes, resultat %X" % (len(h), r.result))
+    b.check(name, tries == sorted(tries) and tries[-1] > tries[0], "essais qui ne montent pas : %s" % tries)
     sd2 = b.fresh_sd(name + "_20")
     r2 = b.run(sd2, cfg="passes=20", sim=sims)
     b.common(name, r2)
     n = len(r2.history())
     b.check(name, r2.result == 0 and 2 < n < 20, "20 passes max : %d passes, resultat %X" % (n, r2.result))
-    return "'jusqu'a stabilite' s'arrete apres 2 passes sans gain ; avec 20 passes le bloc guerit a la passe %d" % n
+    b.check(name, len(set(limits(x) for x in r2.history())) == 1, "nombre de passes fixe : les essais ont change")
+    return "'jusqu'a stabilite' monte les essais (%s) et le bloc guerit a la passe %d ; 20 passes fixes : passe %d" % (
+        "-".join(str(t) for t in sorted(set(tries))), len(h), n)
+
+
+def sc_until_stable_max(b, name):
+    u = b.unit("l3", 0, 600)
+    r = b.run(b.fresh_sd(name), cfg="passes=0", sim=[fault("stuck", u["abs_offset"], u["size"])])
+    b.common(name, r)
+    h = r.history()
+    b.check(name, r.result == 1 and len(h) == 7, "bloc mort : %d passes (7 attendues), resultat %X" % (len(h), r.result))
+    b.check(name, limits(h[-1]) == 10000, "essais a la derniere passe : %d" % limits(h[-1]))
+    text = final_prompt(r)
+    for want in ("Pass 1 (full): 0 fixed, 1 bad", "Passes 2-7: 0 fixed, up to 10000 tries", "Still bad: 1",
+                 "Details:"):
+        b.check(name, want in text, "ecran de fin sans %r : %r" % (want, text))
+    b.check(name, 0 < len(text) < 511, "ecran de fin de %d caracteres" % len(text))
+    wide = [l for l in text.splitlines() if len(l) > 53]  # GodMode9 ne revient pas a la ligne (320 px / 6)
+    b.check(name, not wide, "lignes plus larges que l'ecran du bas : %s" % wide)
+    return "bloc mort : essais doubles jusqu'a 10000, arret apres 7 passes ; ecran de fin complet (%d car.)" % len(text)
 
 
 def sc_scan(b, name):
@@ -785,7 +818,7 @@ def sc_ref_dead(b, name):
     b.check(name, att is not None and att[0] <= 60, "UNFIXABLE apres %s essais" % (att,))
     sk = report_line(rep, "SKIPPED", "l3 p0 #700")
     b.check(name, sk is not None and sk[0] > 300, "2 secteurs sur 8 : un quart d'essai par tour : %s" % (sk,))
-    b.check(name, "wrong sectors 2-3 of 8" in rep, "secteurs faux absents du rapport")
+    b.check(name, "sectors 3-4 of 8 still wrong" in rep, "secteurs faux absents du rapport")
     b.check(name, re.search(r"REBUILT\s+l2 p0 #3 ", rep) is not None, "table L2 non refaite : %s" % rep[-600:])
     diff = b.rescue_diff(r) or []
     allowed = [(sec("l3", 700, 2), sec("l3", 700, 4)), (sec("l3", 800, 4), sec("l3", 800, 6)),
@@ -834,7 +867,7 @@ SCENARIOS = [
     ("resume_early", sc_resume_early), ("list_commit", sc_list_commit),
     ("many_bad", sc_many_bad), ("cfg_shrink", sc_cfg_shrink), ("retry_no_list", sc_retry_no_list),
     ("until_stable", sc_until_stable), ("scan", sc_scan), ("options", sc_options),
-    ("preflight", sc_preflight), ("ref_image", sc_ref_image), ("ref_encrypted", sc_ref_encrypted),
+    ("until_stable_max", sc_until_stable_max), ("preflight", sc_preflight), ("ref_image", sc_ref_image), ("ref_encrypted", sc_ref_encrypted),
     ("ref_cia", sc_ref_cia), ("ref_crh", sc_ref_crh), ("ref_refused", sc_ref_refused),
     ("ref_bad_hash", sc_ref_bad_hash), ("ref_dead", sc_ref_dead), ("ref_preflight", sc_ref_preflight),
 ]
