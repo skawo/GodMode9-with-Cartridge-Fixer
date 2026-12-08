@@ -132,7 +132,7 @@ If verification persistently fails, and fixed chunk/unfixable chunk plateaus, **
 
 ## Options
 
-Selecting **Fix cartridge corruption** opens a pre-flight screen with three pages (**L/R** to switch).
+Selecting **Fix cartridge corruption** opens a settings screen with three pages (**L/R** to switch). The top screen explains the selected setting and says what the run will do.
 
 Pass:
 - **Mode** - Full pass, Retry bad blocks (only the blocks the last pass left bad), or Scan only (lists the bad blocks, fixes nothing).
@@ -154,8 +154,8 @@ Advanced:
 
 Reference: see [Reference mode](#reference-mode).
 
-Controls: **UP/DOWN** select, **LEFT/RIGHT** change/toggle, **A** start, **B** cancel,
-**X** reset to defaults. During the fix, **B** stops the pass (it can be resumed) and holding **Y** skips a
+Controls: **UP/DOWN** select, **A** or **LEFT/RIGHT** change the selected setting, **START** (or **A** on the
+START button under the settings) begins, **B** cancel, **X** reset to defaults. During the fix, **B** stops the pass (it can be resumed) and holding **Y** skips a
 block once the retry limit is exceeded. The chosen settings are remembered in
 `gm9/out/fixer.cfg` and reused next time.
 
