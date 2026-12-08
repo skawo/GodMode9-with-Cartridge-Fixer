@@ -33,7 +33,7 @@ static const char* page_names[PF_PAGES] = { "Pass", "Advanced", "Reference" };
 
 static const PfRow page_rows[PF_PAGES][PF_ROWS] = { {
     { "Mode", "Full: every block. Retry: only the blocks", "the last pass left bad. Scan: list, no fixing.", LIST },
-    { "Passes", "Passes in a row. Later passes only retry", "the bad blocks. 'Until stable': stop when no gain.", LIST },
+    { "Passes", "Passes in a row; the later ones only retry", "the bad blocks. Until stable: the tries grow.", LIST },
     { "Rescue image", "Save every verified block to the SD card:", "a correct copy of the game builds up.", BOOL(rescue) },
     { "Autoskip bad blocks", "Skip a block automatically at the retry", "limit, else hold Y to skip it.", BOOL(autoskip) },
     { "Write report", "Write gm9/out/fixer/<game>/report_*.txt", "as it goes (kept if the battery dies).", BOOL(log) },
