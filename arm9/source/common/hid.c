@@ -22,6 +22,11 @@ static void SetNotificationLED(u32 period_ms, u32 rgb565_color)
     PXI_DoCMD(PXICMD_SET_NOTIFY_LED, args, 2);
 }
 
+void HID_SetNotificationLED(u32 period_ms, u32 rgb565_color)
+{
+    SetNotificationLED(period_ms, rgb565_color);
+}
+
 // there's some weird thing going on when reading this
 // with an LDRD instruction so for now they'll be two
 // separate things - hopefully LTO won't get in the way

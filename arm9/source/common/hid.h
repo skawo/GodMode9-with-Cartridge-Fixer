@@ -38,6 +38,8 @@ typedef struct {
 // abstraction for HID_ReadTouchState, also returns touchbox id (if any)
 const TouchBox* TouchBoxGet(u32* id, const u16 x, const u16 y, const TouchBox* tbs, const u32 tbn);
 
+// Blinks the notification LED (period_ms 0 and color 0: off).
+void HID_SetNotificationLED(u32 period_ms, u32 rgb565_color);
 u32 InputWait(u32 timeout_sec);
 bool CheckButton(u32 button);
 
