@@ -59,3 +59,5 @@ desktop.ini
 /arm9/source/language.inl
 *.trf
 .venv
+# Cartridge Fixer PC bench (bench/build.sh, bench/run_bench.py)
+bench/out/

@@ -29,4 +29,4 @@ Screens and files:
 - Plainer screens: progress bar, large percentage, time left, counts in words, and one box per sector of the block being repaired. The screens are redrawn a few times per second instead of on every read.
 - Settings on three pages, saved in `gm9/out/fixer.cfg`.
 
-Testing: more fault modes in `FIXER_SIM` builds.
+Testing: more fault modes in `FIXER_SIM` builds, and a PC bench in `bench/`.

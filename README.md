@@ -210,6 +210,8 @@ To make one, go to the Reference page and choose **Make it from a file**, or **M
 
 With a reference, the blocks under a RomFS hash table block that never reads right can still be checked, and that table block is rebuilt in the rescue image (`REBUILT` in the report).
 
+The fixer can be tested without a damaged cartridge: see [bench/README.md](bench/README.md).
+
 <b>Credits:</b><br>
 Skawo - Programming<br>
 themmj - Rebasing to newest GodMode9<br>

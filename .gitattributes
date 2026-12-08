@@ -1,0 +1,3 @@
+# The PC bench scripts run under Linux or WSL
+bench/*.sh text eol=lf
+bench/*.py text eol=lf
