@@ -16,6 +16,18 @@ void sha_update(const void* src, u32 size)
 {
     const u32* src32 = (const u32*)src;
 
+    // The FIFO is fed by word loads: an unaligned source would be read rotated.
+    if ((u32) src & 3) {
+        _sha_block tmp;
+        const u8* src8 = (const u8*) src;
+        for (u32 n; size; size -= n, src8 += n) {
+            n = (size < sizeof(tmp)) ? size : sizeof(tmp);
+            memcpy(&tmp, src8, n);
+            sha_update(&tmp, n);
+        }
+        return;
+    }
+
     while(size >= 0x40) {
         while(*REG_SHACNT & 1);
         *((volatile _sha_block*)REG_SHAINFIFO) = *((const _sha_block*)src32);
@@ -32,7 +44,13 @@ void sha_get(void* res) {
     *REG_SHACNT = (*REG_SHACNT & ~SHA_NORMAL_ROUND) | SHA_FINAL_ROUND;
     while(*REG_SHACNT & SHA_FINAL_ROUND);
     while(*REG_SHACNT & 1);
-    if (hash_size) iomemcpy(res, (void*)REG_SHAHASH, hash_size);
+    // Word stores to an unaligned `res` land on the aligned word below on the
+    // ARM9 (no fault): read into an aligned buffer, then copy bytes.
+    u32 hash[8];
+    if (hash_size) {
+        iomemcpy(hash, (void*)REG_SHAHASH, hash_size);
+        memcpy(res, hash, hash_size);
+    }
 }
 
 void sha_quick(void* res, const void* src, u32 size, u32 mode) {
