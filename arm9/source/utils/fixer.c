@@ -442,7 +442,7 @@ static void fx_end_signal(FixCtx* fx, u32 res) {
         (fx->mode == FIXMODE_SCAN) ? (bad ? "Scan finished: bad blocks found.\nFix them with a full pass." :
         "Scan finished: no bad block.") : bad ? "Finished. Some blocks are still bad:\nrun another pass later." :
         "Finished: no bad block left.\nRun Verify.";
-    ShowPrompt(false, "%s\n\n%s", head, hist);
+    ShowPrompt(false, "%s\n \n%s", head, hist); // GodMode9 drops an empty line, not one holding a space
     if (fx->cfg.on_end == FIXEND_LED) HID_SetNotificationLED(0, 0);
 }
 
