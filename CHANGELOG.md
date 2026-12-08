@@ -29,6 +29,7 @@ Screens and files:
 - One folder per cartridge in `gm9/out/fixer/`: report, `history.txt`, `bad.txt`, rescue image.
 - Plainer screens: progress bar, large percentage, time left, counts in words, and one box per sector of the block being repaired. The screens are redrawn a few times per second instead of on every read.
 - Settings on three pages, saved in `gm9/out/fixer.cfg`. A changes the selected setting and a START button begins; the top screen says what the run will do.
+- The time left no longer swells while a bad block is being repaired: it counts that block's own tries left apart from the pace of the pass, and small changes are smoothed.
 - The fixer screens and prompts follow GodMode9's language, with a French translation. Reports, `history.txt` and `bad.txt` stay in English.
 - The final screen sums up all the passes in a few lines. `history.txt` gives each pass its retry limit and its own refresh count.
 

@@ -10,6 +10,7 @@
 
 #define FIXERUI_REFRESH_MS  120
 #define FIXERUI_IDLE_WARN_S 3
+#define UI_ETA_MIN_TRIES    4       // tries on a block before its own pace counts in the time left
 #define UI_LINE_MAX         160     // bytes: a row in UTF-8
 #define UI_GAP              4       // pixels between rows: the default font is small
 #define UI_BIG_X            108     // bottom screen: small text right of the big percentage
@@ -53,6 +54,8 @@ static u64 ui_step_done = 0, ui_step_total = 0, ui_step_start = 0;
 
 static u64 ui_start = 0, ui_last_hb = 0, ui_last_draw = 0;
 static u64 ui_bytes_base = 0;   // bytes already done when the pass (or resume) started
+static u64 ui_unit_start = 0;   // when the block in hand began its repair (0: no repair)
+static u64 ui_eta_end = 0;      // smoothed end of the pass or step, ms from its start (0: not known)
 static u32 ui_spin = 0, ui_max_tick_ms = 0, ui_bar_pct = 0xFFFFFFFFu;
 static char main_cache[M_ROWS][UI_LINE_MAX];
 static char alt_cache[A_ROWS][UI_LINE_MAX];
@@ -174,6 +177,7 @@ void FixerUI_SetPass(u32 pass_no, u32 pass_total, u32 mode) {
     ui_mode = mode;
     ui_start = timer_start();
     ui_bytes_base = ui_st.bytes_done; // set by FixerUI_SetStats just before
+    ui_eta_end = 0;
 }
 
 void FixerUI_SetPart(u32 part) { ui_part = part; }
@@ -185,6 +189,7 @@ void FixerUI_SetUnit(const char* kind, u32 index, u32 total) {
 }
 
 void FixerUI_SetStep(const char* what, u64 done, u64 total) {
+    if ((what != NULL) != (*ui_step != 0)) ui_eta_end = 0; // into or out of a step: another clock
     if (what && !*ui_step) ui_step_start = timer_start();
     snprintf(ui_step, sizeof(ui_step), "%s", what ? what : "");
     ui_step_done = done;
@@ -194,6 +199,8 @@ void FixerUI_SetStep(const char* what, u64 done, u64 total) {
 // Copies what it needs: the engine's buffers change under it. The sectors go
 // into at most UI_MAP_BOXES boxes, a box being wrong if any of its sectors is.
 void FixerUI_SetUnitState(const FixerUiUnitState* s) {
+    if (!s->active) ui_unit_start = 0;
+    else if (!ui_unit.active) ui_unit_start = timer_start();
     ui_unit = *s;
     ui_map_n = 0;
     if (s->bad && s->nsec) {
@@ -278,28 +285,66 @@ static void draw_big_pct(u32 pct) {
     FixerUI_DrawBig(ALT_SCREEN, s, 4, (int) ui_y(A_BIG) + 2, COLOR_STD_FONT, COLOR_STD_BG);
 }
 
-// Done, total and seconds spent for the bar: the pass, or the step under way.
-static void ui_progress(u64* done, u64* total, u64* secs) {
+// Done, total and milliseconds spent for the bar: the pass, or the step under way.
+static void ui_progress(u64* done, u64* total, u64* ms) {
     if (*ui_step) {
         *done = ui_step_done;
         *total = ui_step_total;
-        *secs = timer_sec(ui_step_start);
+        *ms = timer_msec(ui_step_start);
         return;
     }
     // speed of this session only: bytes restored by a resume took no time here
     *done = (ui_st.bytes_done > ui_bytes_base) ? ui_st.bytes_done - ui_bytes_base : 0;
     *total = (ui_st.bytes_total > ui_bytes_base) ? ui_st.bytes_total - ui_bytes_base : 0;
-    *secs = timer_sec(ui_start);
+    *ms = timer_msec(ui_start);
+}
+
+// What the block under repair may still take (ms): its tries left at its own pace,
+// fewer when the stuck limit or the confirm reads end it sooner. *spent: its time so far.
+static u64 ui_block_left_ms(u64* spent) {
+    *spent = 0;
+    if (*ui_step || !ui_unit.active || !ui_unit_start) return 0;
+    *spent = timer_msec(ui_unit_start);
+    u32 tries = ui_unit.attempt, left = 0;
+    if (ui_unit.confirm_left) left = ui_unit.confirm_left;
+    else if (tries < ui_unit.retry_limit) {
+        left = ui_unit.retry_limit - tries;
+        if (ui_unit.stuck && (ui_unit.stuck_max > ui_unit.stuck)) left = min(left, ui_unit.stuck_max - ui_unit.stuck);
+    }
+    // a few tries first: the first ones are mostly single-sector re-reads (a quarter each)
+    return (tries >= UI_ETA_MIN_TRIES) ? (*spent / tries) * left : 0;
+}
+
+// Time left (ms, or false when not known yet): the bytes left at the pace of the blocks
+// done so far, plus what the block under repair may still take. The pace leaves that
+// block out (its bytes count only once it is done), so a long repair no longer swells
+// the estimate. Small changes of the end time are smoothed (no jitter at each redraw);
+// a change of over a quarter of the time left (a repair starts or ends) is taken at once.
+static bool ui_time_left(u64 done, u64 total, u64 ms, u64* left) {
+    u64 spent, block_left = ui_block_left_ms(&spent);
+    u64 rest = (total > done) ? total - done : 0;
+    rest -= min(rest, spent ? (u64) ui_unit.nsec * 0x200 : 0);
+    u64 pace = (ms > spent) ? ms - spent : 0;
+    if (!done || !pace || (total <= done)) {
+        ui_eta_end = 0;
+        return false;
+    }
+    u64 end = ms + ((rest * pace) / done) + block_left;
+    u64 change = (end > ui_eta_end) ? end - ui_eta_end : ui_eta_end - end;
+    u64 shown = (ui_eta_end > ms) ? ui_eta_end - ms : 0;
+    ui_eta_end = (!ui_eta_end || (4 * change > shown)) ? end : ((3 * ui_eta_end) + end) / 4;
+    *left = (ui_eta_end > ms) ? ui_eta_end - ms : 0;
+    return true;
 }
 
 static void draw_times(u64 elapsed, u64 idle_ms) {
     static const char spin[] = "|/-\\";
     char el[16], left[16] = "--:--:--";
-    u64 done, total, secs;
-    ui_progress(&done, &total, &secs);
+    u64 done, total, ms, left_ms;
+    ui_progress(&done, &total, &ms);
     u64 all = *ui_step ? total : ui_st.bytes_total, all_done = *ui_step ? done : ui_st.bytes_done;
     u32 pct = all ? (u32) min(100ull, (all_done * 100) / all) : 0;
-    if (done && (total > done) && secs) ui_hms(left, sizeof(left), ((total - done) * secs) / done);
+    if (ui_time_left(done, total, ms, &left_ms)) ui_hms(left, sizeof(left), (left_ms + 999) / 1000);
     ui_hms(el, sizeof(el), elapsed);
     draw_bar(pct);
     draw_big_pct(pct);
