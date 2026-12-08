@@ -392,12 +392,39 @@ static bool fx_open_image(FixCtx* fx, const char* path, NcsdHeader* ncsd) {
     return true;
 }
 
-// Should another pass follow? Retry passes go on while they still help.
-static bool fx_next_pass(FixCtx* fx, u32 bad_before) {
+// What a pass gained: blocks the cartridge now reads right (its FIXED count
+// even if a flaky block elsewhere went bad again), plus blocks whose right
+// data was found for the first time.
+static u32 fx_gain(const FixCtx* fx) {
+    u32 bad = FixerStats_Bad(&fx->st), unsaved = bad - fx->st.n[UR_RESCUED];
+    u32 drop = (fx->prev_bad > bad) ? fx->prev_bad - bad : 0;
+    u32 found = (fx->prev_unsaved > unsaved) ? fx->prev_unsaved - unsaved : 0;
+    return max(fx->st.n[UR_FIXED], drop) + ((found > drop) ? found - drop : 0);
+}
+
+// "Until stable" after a pass that gained little: twice the tries per block.
+// False once both limits are at their top already.
+static bool fx_escalate(FixCtx* fx) {
+    FixerConfig* c = &fx->cfg;
+    if ((c->retries_before_skip >= FIX_STABLE_MAX_RETRIES) && (c->stuck_limit >= FIX_STABLE_MAX_STUCK)) return false;
+    c->retries_before_skip = max(c->retries_before_skip, min(c->retries_before_skip * 2, (u32) FIX_STABLE_MAX_RETRIES));
+    c->stuck_limit = max(c->stuck_limit, min(c->stuck_limit * 2, (u32) FIX_STABLE_MAX_STUCK));
+    FixerUI_SetConfig(c);
+    return true;
+}
+
+// Should another pass follow? "Until stable" goes on while passes gain, with
+// more tries each time a pass gains little, and stops when even the most
+// tries bring nothing.
+static bool fx_next_pass(FixCtx* fx) {
     u32 bad = FixerStats_Bad(&fx->st);
     if (fx->aborted || fx->cart_stopped || !bad || (fx->mode == FIXMODE_SCAN)) return false; // a scan repairs nothing
     if (fx->pass_total) return fx->pass_no < fx->pass_total;
-    return (fx->pass_no < FIXER_CFG_MAX_PASSES) && (bad < bad_before);
+    if (fx->pass_no >= FIX_STABLE_MAX_PASSES) return false;
+    if (fx->prev_bad == FIX_NONE) return true; // nothing to compare with yet
+    u32 gain = fx_gain(fx);
+    if (gain >= max(1u, fx->prev_bad / FIX_STALL_SHARE)) return true;
+    return fx_escalate(fx) || (gain > 0);
 }
 
 static void fx_end_signal(FixCtx* fx, u32 res) {
@@ -418,7 +445,6 @@ static void fx_end_signal(FixCtx* fx, u32 res) {
 }
 
 static u32 fx_run_passes(FixCtx* fx, const NcsdHeader* ncsd, bool resume) {
-    u32 bad_before = 0xFFFFFFFFu;
     while (true) {
         if (!resume) {
             fx->resume_part = fx->resume_exefs = fx->resume_l3 = 0; // a new pass starts at the beginning
@@ -435,8 +461,10 @@ static u32 fx_run_passes(FixCtx* fx, const NcsdHeader* ncsd, bool resume) {
         resume = false;
         fx_pass(fx, ncsd);
         FixFiles_EndPass(fx, !fx->aborted && !fx->cart_stopped);
-        if (!fx_next_pass(fx, bad_before)) break;
-        bad_before = FixerStats_Bad(&fx->st);
+        bool more = fx_next_pass(fx);
+        fx->prev_bad = FixerStats_Bad(&fx->st);
+        fx->prev_unsaved = fx->prev_bad - fx->st.n[UR_RESCUED];
+        if (!more) break;
         fx->pass_no++;
     }
     if (fx->cart_stopped) return FIXRES_CART_STOPPED;
@@ -449,6 +477,7 @@ static void fx_settings(FixCtx* fx, const FixerConfig* cfg) {
     cfg_clamp(&fx->cfg);
     fx->pass_no = 1;
     fx->mode = fx->cfg.mode;
+    fx->prev_bad = fx->prev_unsaved = FIX_NONE;
 }
 
 u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {

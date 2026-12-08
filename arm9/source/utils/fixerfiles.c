@@ -281,7 +281,7 @@ void FixFiles_BeginPass(FixCtx* fx) {
         FixerMode_Name(fx->mode), date, fx->media_id, fx->image_size);
     FixerCfg_Format(&fx->cfg, cfgtxt, sizeof(cfgtxt));
     if (fx->pass_total) snprintf(passes, sizeof(passes), "%lu/%lu", fx->pass_no, fx->pass_total);
-    else snprintf(passes, sizeof(passes), "%lu (until stable, max %lu)", fx->pass_no, (u32) FIXER_CFG_MAX_PASSES);
+    else snprintf(passes, sizeof(passes), "%lu (until stable, max %lu)", fx->pass_no, (u32) FIX_STABLE_MAX_PASSES);
     ff_report(fx, "CARTRIDGE FIXER " FIX_VERSION " REPORT\nImage: %s\nMedia ID: %016llX, size %llu MiB\n"
         "Pass %s: %s\nStarted: %s\nSettings:\n%s\n", fx->path, fx->media_id, fx->image_size >> 20,
         passes, FixerMode_Name(fx->mode), date, cfgtxt);
@@ -364,10 +364,10 @@ void FixFiles_Checkpoint(FixCtx* fx, bool force) {
     u32 len = (u32) snprintf(buf, sizeof(buf),
         "magic=" FIX_RESUME_MAGIC "\nmedia=%llu\nimage=%llu\nstamp=%s\nsaved=%s\nprogress=%lu\n"
         "pass_no=%lu\npass_mode=%lu\npart=%lu\nexefs=%lu\nl3=%lu\nelapsed=%llu\nbytes_done=%llu\n"
-        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\n", fx->media_id, fx->image_size, fx->stamp, date,
-        progress, fx->pass_no, fx->mode, part, exefs, l3, ff_elapsed(fx),
+        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nprev_bad=%lu\nprev_unsaved=%lu\n", fx->media_id,
+        fx->image_size, fx->stamp, date, progress, fx->pass_no, fx->mode, part, exefs, l3, ff_elapsed(fx),
         fx->st.bytes_done - min(fx->redo_bytes, fx->st.bytes_done), fx->st.bytes_total, fx->st.transfer_errors,
-        fx->st.near_misses, fx->st.ok_listed);
+        fx->st.near_misses, fx->st.ok_listed, fx->prev_bad, fx->prev_unsaved);
     // counts without what a resume checks again (see redo_n)
     for (u32 i = 0; (i < UR_COUNT) && (len < sizeof(buf)); i++)
         len += (u32) snprintf(buf + len, sizeof(buf) - len, "n%lu=%lu\n", i,
@@ -446,6 +446,8 @@ bool FixFiles_LoadResume(FixCtx* fx) {
     if (ff_kv(text, "xfer", &v)) fx->st.transfer_errors = (u32) v;
     if (ff_kv(text, "near", &v)) fx->st.near_misses = (u32) v;
     if (ff_kv(text, "ok_listed", &v)) fx->st.ok_listed = (u32) v;
+    if (ff_kv(text, "prev_bad", &v)) fx->prev_bad = (u32) v;
+    if (ff_kv(text, "prev_unsaved", &v)) fx->prev_unsaved = (u32) v;
     for (u32 i = 0; i < UR_COUNT; i++) {
         char key[8];
         snprintf(key, sizeof(key), "n%lu", i);

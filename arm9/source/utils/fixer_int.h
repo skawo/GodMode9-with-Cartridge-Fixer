@@ -10,6 +10,14 @@
 
 #define FIX_SECTOR            0x200u
 #define FIX_PATH_MAX          192
+#define FIX_NONE              0xFFFFFFFFu
+
+// "Until stable": a pass repairing under 1 in FIX_STALL_SHARE of its blocks
+// doubles the retry and stuck limits, up to these.
+#define FIX_STABLE_MAX_PASSES   50
+#define FIX_STABLE_MAX_RETRIES  10000
+#define FIX_STABLE_MAX_STUCK    1000
+#define FIX_STALL_SHARE         20
 
 typedef enum {
     UK_EXTHDR = 0,
@@ -66,6 +74,7 @@ typedef struct {
     FixerStats st;
     bool aborted;
     bool cart_stopped;
+    u32 prev_bad, prev_unsaved; // the last pass: still bad, and of those not read right once (FIX_NONE: none)
     u32 refresh_start;          // refresh count when this pass began
 
     FixOffList retry;       // retry pass: ranges of the blocks to look at
