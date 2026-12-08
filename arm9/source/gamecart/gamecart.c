@@ -406,6 +406,7 @@ u32 ReadCartBytes(void* buffer, u64 offset, u64 count, CartData* cdata, bool car
     } else { // misaligned data -> -___-
         u8* buffer8 = (u8*) buffer;
         u8 l_buffer[0x200];
+        memset(l_buffer, 0, sizeof(l_buffer)); // never hand out stack leftovers
         if (offset % 0x200) { // handle misaligned offset
             u32 offset_fix = 0x200 - (offset % 0x200);
             if (ReadCartSectors(l_buffer, offset / 0x200, 1, cdata, card2_blanking) != 0) return 1;
