@@ -13,7 +13,8 @@ Repair:
 - Healthy blocks are read 256 KB at a time and saved to the rescue image in large writes.
 
 Passes:
-- Modes: full pass, retry bad blocks (only what `bad.txt` lists), scan only. Several passes in a row, or until a pass brings no gain.
+- Modes: full pass, retry bad blocks (only what `bad.txt` lists), scan only. Several passes in a row, or Until stable.
+- Until stable raises the tries by itself: when a pass repairs fewer than 1 bad block in 20, the retry and stuck limits double, up to 10000 and 1000. It stops when a pass at those limits repairs nothing, or after 50 passes.
 - A stopped pass (B, flat battery, power cut) can be resumed.
 - Rescue image: every verified block is saved to `rescue.3ds`. Later passes use it as the right data.
 - When done: blink the LED (red or green) or power off.
@@ -28,5 +29,6 @@ Screens and files:
 - One folder per cartridge in `gm9/out/fixer/`: report, `history.txt`, `bad.txt`, rescue image.
 - Plainer screens: progress bar, large percentage, time left, counts in words, and one box per sector of the block being repaired. The screens are redrawn a few times per second instead of on every read.
 - Settings on three pages, saved in `gm9/out/fixer.cfg`.
+- The final screen sums up all the passes in a few lines. `history.txt` gives each pass its retry limit and its own refresh count.
 
 Testing: more fault modes in `FIXER_SIM` builds.

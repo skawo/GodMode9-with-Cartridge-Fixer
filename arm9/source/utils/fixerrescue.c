@@ -9,7 +9,8 @@
 #define RES_MAP             "rescue.map"
 #define RES_INFO            "rescue.txt"
 #define RES_GAP_CHUNK       0x100000u
-#define RES_MAX_LISTED      32           // missing ranges listed in rescue.txt
+#define RES_MAX_LISTED      1000         // missing ranges listed in rescue.txt
+#define RES_INFO_SIZE       (RES_MAX_LISTED * 28 + 512)
 #define NAMES_MAX           (8u << 20)   // RomFS metadata loaded for file names
 #define NAMES_TRIES         3
 #define NAMES_MAX_DEPTH     16
@@ -190,24 +191,29 @@ bool FixRescue_CopyGaps(FixCtx* fx) {
 }
 
 static void rs_info(FixCtx* fx) {
-    char text[2048], path[FIX_PATH_MAX];
+    char path[FIX_PATH_MAX];
+    const int size = RES_INFO_SIZE;
+    char* text = (char*) malloc(size);
+    if (!text) return; // the old rescue.txt stays: it lists more, never less
     u64 n = rs_sectors(fx), have = 0;
     for (u32 i = 0; i < fx->rescue_map_bytes; i++) have += (u64) __builtin_popcount(fx->rescue_map[i]);
-    int len = snprintf(text, sizeof(text), "Rescue image: %s\n%llu of %llu sectors hold verified data (%llu.%02llu%%).\n%s",
+    int len = snprintf(text, size, "Rescue image: %s\n%llu of %llu sectors hold verified data (%llu.%02llu%%).\n%s",
         RES_IMAGE, have, n, (have * 100) / n, ((have * 10000) / n) % 100, (have == n) ?
         "The image is complete: it can be turned into a CIA with GodMode9 and installed.\n" :
         "Missing ranges (run more passes):\n");
     u32 listed = 0;
     for (u64 s = rs_next(fx, 0, n, false); s < n; s = rs_next(fx, s, n, false)) {
         u64 e = rs_next(fx, s, n, true);
-        if ((listed++ < RES_MAX_LISTED) && (len < (int) sizeof(text) - 64))
-            len += snprintf(text + len, sizeof(text) - len, "  %010llX - %010llX\n", s * FIX_SECTOR, e * FIX_SECTOR);
+        if ((listed++ < RES_MAX_LISTED) && (len < size - 64))
+            len += snprintf(text + len, size - len, "  %010llX - %010llX\n", s * FIX_SECTOR, e * FIX_SECTOR);
         s = e;
     }
-    if ((listed > RES_MAX_LISTED) && (len < (int) sizeof(text) - 32))
-        len += snprintf(text + len, sizeof(text) - len, "  (%lu ranges in all)\n", listed);
+    if (listed && (len < size - 48))
+        len += snprintf(text + len, size - len, "  (%lu ranges in all%s)\n", listed,
+            (listed > RES_MAX_LISTED) ? ", the first ones listed" : "");
     FixFiles_PathOf(fx, path, RES_INFO);
-    FixFiles_Replace(fx, path, text, (u32) min(len, (int) sizeof(text) - 1), NULL, 0);
+    FixFiles_Replace(fx, path, text, (u32) min(len, size - 1), NULL, 0);
+    free(text);
 }
 
 void FixRescue_Close(FixCtx* fx) {

@@ -107,7 +107,7 @@ static void ff_flush_unver(FixCtx* fx) {
 void FixFiles_Debug(FixCtx* fx, const char* fmt, ...) {
     va_list ap;
     if (!fx->dbg_buf) return;
-    char line[320];
+    char line[384];
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
@@ -262,6 +262,7 @@ void FixFiles_BeginPass(FixCtx* fx) {
     if (!fx->bad_buf) fx->bad_buf = (char*) malloc(FIX_BUF_SIZE);
     if (fx->cfg.debug_log && !fx->dbg_buf) fx->dbg_buf = (char*) malloc(FIX_BUF_SIZE);
     fx->t_start = fx->t_checkpoint = fx->t_flush = timer_start();
+    fx->refresh_start = CTR_GetRefreshCount(); // a resumed pass counts from here
     ff_date(date, sizeof(date), false);
     if (fx->resuming) {
         ff_report(fx, "\n--- resumed %s at partition %lu, ExeFS file %lu, level-3 block %lu ---\n",
@@ -280,7 +281,7 @@ void FixFiles_BeginPass(FixCtx* fx) {
         FixerMode_Name(fx->mode), date, fx->media_id, fx->image_size);
     FixerCfg_Format(&fx->cfg, cfgtxt, sizeof(cfgtxt));
     if (fx->pass_total) snprintf(passes, sizeof(passes), "%lu/%lu", fx->pass_no, fx->pass_total);
-    else snprintf(passes, sizeof(passes), "%lu (until stable, max %lu)", fx->pass_no, (u32) FIXER_CFG_MAX_PASSES);
+    else snprintf(passes, sizeof(passes), "%lu (until stable, max %lu)", fx->pass_no, (u32) FIX_STABLE_MAX_PASSES);
     ff_report(fx, "CARTRIDGE FIXER " FIX_VERSION " REPORT\nImage: %s\nMedia ID: %016llX, size %llu MiB\n"
         "Pass %s: %s\nStarted: %s\nSettings:\n%s\n", fx->path, fx->media_id, fx->image_size >> 20,
         passes, FixerMode_Name(fx->mode), date, cfgtxt);
@@ -315,6 +316,9 @@ void FixFiles_UnitDone(FixCtx* fx, const FixUnit* u, UnitResult r, const char* d
     fx->st.n[r]++;
     // only ExeFS files and level-3 blocks have a resume point of their own
     if (((u->kind != UK_L3) && (u->kind != UK_EXEFS_FILE)) || !u->expected) fx->redo_n[r]++;
+    // only blocks with a resume point of their own: the rest is read again on resume
+    if ((r == UR_OK) && (fx->mode == FIXMODE_RETRY) && u->expected && ((u->kind == UK_L3) ||
+        (u->kind == UK_EXEFS_FILE)) && FixOff_Has(&fx->retry, u->off)) fx->st.ok_listed++;
     if (r == UR_OK) return;
     FixerUI_SetStats(&fx->st);
     if ((r == UR_UNVERIFIABLE) && ff_merge_unver(fx, u)) return;
@@ -360,10 +364,10 @@ void FixFiles_Checkpoint(FixCtx* fx, bool force) {
     u32 len = (u32) snprintf(buf, sizeof(buf),
         "magic=" FIX_RESUME_MAGIC "\nmedia=%llu\nimage=%llu\nstamp=%s\nsaved=%s\nprogress=%lu\n"
         "pass_no=%lu\npass_mode=%lu\npart=%lu\nexefs=%lu\nl3=%lu\nelapsed=%llu\nbytes_done=%llu\n"
-        "bytes_total=%llu\nxfer=%lu\nnear=%lu\n", fx->media_id, fx->image_size, fx->stamp, date,
-        progress, fx->pass_no, fx->mode, part, exefs, l3, ff_elapsed(fx),
+        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nprev_bad=%lu\nprev_unsaved=%lu\n", fx->media_id,
+        fx->image_size, fx->stamp, date, progress, fx->pass_no, fx->mode, part, exefs, l3, ff_elapsed(fx),
         fx->st.bytes_done - min(fx->redo_bytes, fx->st.bytes_done), fx->st.bytes_total, fx->st.transfer_errors,
-        fx->st.near_misses);
+        fx->st.near_misses, fx->st.ok_listed, fx->prev_bad, fx->prev_unsaved);
     // counts without what a resume checks again (see redo_n)
     for (u32 i = 0; (i < UR_COUNT) && (len < sizeof(buf)); i++)
         len += (u32) snprintf(buf + len, sizeof(buf) - len, "n%lu=%lu\n", i,
@@ -441,6 +445,9 @@ bool FixFiles_LoadResume(FixCtx* fx) {
     if (ff_kv(text, "bytes_done", &v)) fx->st.bytes_done = v;
     if (ff_kv(text, "xfer", &v)) fx->st.transfer_errors = (u32) v;
     if (ff_kv(text, "near", &v)) fx->st.near_misses = (u32) v;
+    if (ff_kv(text, "ok_listed", &v)) fx->st.ok_listed = (u32) v;
+    if (ff_kv(text, "prev_bad", &v)) fx->prev_bad = (u32) v;
+    if (ff_kv(text, "prev_unsaved", &v)) fx->prev_unsaved = (u32) v;
     for (u32 i = 0; i < UR_COUNT; i++) {
         char key[8];
         snprintf(key, sizeof(key), "n%lu", i);
@@ -506,29 +513,44 @@ void FixerDropResume(const char* path) {
 }
 
 static void ff_history(FixCtx* fx, bool completed) {
-    char line[384], date[24];
+    char line[448], date[24], ok[48];
     const u32* n = fx->st.n;
     u64 s = ff_elapsed(fx);
     ff_date(date, sizeof(date), false);
-    snprintf(line, sizeof(line), "%s | pass %lu %-16s | %3llu:%02llu:%02llu | ok %lu fixed %lu rescued %lu "
+    // a retry pass reads the hash tables on top of its list: counted apart
+    if (fx->mode == FIXMODE_RETRY)
+        snprintf(ok, sizeof(ok), "%lu (+%lu hash table blocks)", fx->st.ok_listed,
+            n[UR_OK] - min(fx->st.ok_listed, n[UR_OK]));
+    else snprintf(ok, sizeof(ok), "%lu", n[UR_OK]);
+    snprintf(line, sizeof(line), "%s | pass %lu %-16s | %3llu:%02llu:%02llu | ok %s fixed %lu rescued %lu "
         "unfixable %lu skipped %lu short %lu unreadable %lu unverifiable %lu scan_bad %lu | still bad %lu | "
-        "refreshes %lu | transfer errors %lu | near misses %lu | %s\n", date, fx->pass_no, FixerMode_Name(fx->mode),
-        s / 3600, (s / 60) % 60, s % 60, n[UR_OK], n[UR_FIXED], n[UR_RESCUED], n[UR_UNFIXABLE],
-        n[UR_SKIPPED], n[UR_SHORT], n[UR_UNREADABLE], n[UR_UNVERIFIABLE], n[UR_SCAN_BAD],
-        FixerStats_Bad(&fx->st), CTR_GetRefreshCount(), fx->st.transfer_errors, fx->st.near_misses,
+        "retry limit %lu | refreshes %lu | transfer errors %lu | near misses %lu | %s\n", date, fx->pass_no,
+        FixerMode_Name(fx->mode), s / 3600, (s / 60) % 60, s % 60, ok, n[UR_FIXED], n[UR_RESCUED],
+        n[UR_UNFIXABLE], n[UR_SKIPPED], n[UR_SHORT], n[UR_UNREADABLE], n[UR_UNVERIFIABLE], n[UR_SCAN_BAD],
+        FixerStats_Bad(&fx->st), fx->cfg.retries_before_skip, CTR_GetRefreshCount() - fx->refresh_start,
+        fx->st.transfer_errors, fx->st.near_misses,
         completed ? "completed" : fx->cart_stopped ? "CARTRIDGE STOPPED" : "aborted");
     ff_append(fx, "history.txt", line, strlen(line));
     ff_report(fx, "\n%s", line);
 
+    // the final prompt: the first pass of the run on a line, the others summed up
+    if (strstr(fx->summary, "Pass ")) {
+        if (!fx->later_first) fx->later_first = fx->pass_no;
+        fx->later_fixed += n[UR_FIXED];
+        fx->later_stopped = !completed;
+        return;
+    }
+    // GodMode9 does not wrap a prompt: every line stays within the bottom screen (53 characters)
+    const char* mode = (fx->mode == FIXMODE_RETRY) ? "retry" : (fx->mode == FIXMODE_SCAN) ? "scan" : "full";
     u32 len = strlen(fx->summary);
     snprintf(fx->summary + len, sizeof(fx->summary) - len, "Pass %lu (%s): %lu fixed, %lu bad%s\n",
-        fx->pass_no, FixerMode_Name(fx->mode), n[UR_FIXED], FixerStats_Bad(&fx->st), completed ? "" : " (stopped)");
+        fx->pass_no, mode, n[UR_FIXED], FixerStats_Bad(&fx->st), completed ? "" : " (stopped)");
 }
 
 void FixFiles_EndPass(FixCtx* fx, bool completed) {
     ff_flush_unver(fx);
     FixFiles_Debug(fx, "refreshes %lu, transfer errors %lu, slowest screen update %lu ms\n",
-        CTR_GetRefreshCount(), fx->st.transfer_errors, FixerUI_MaxTickMs());
+        CTR_GetRefreshCount() - fx->refresh_start, fx->st.transfer_errors, FixerUI_MaxTickMs());
     // B during the gap copy: the pass is not over (resumed at its very end)
     if (completed && fx->rescue_on && !FixRescue_CopyGaps(fx)) completed = false;
     ff_history(fx, completed);
@@ -544,10 +566,22 @@ void FixFiles_EndPass(FixCtx* fx, bool completed) {
     ff_flush(fx);
 }
 
+// Short enough for one prompt (GodMode9 cuts at 512 characters) whatever the number
+// of passes, and no line wider than the bottom screen (it does not wrap).
 u32 FixFiles_History(FixCtx* fx, char* out, u32 out_size) {
-    char name[48], sd[64] = { 0 };
+    char name[48], sd[64] = { 0 }, later[96] = { 0 }, bad[80] = { 0 };
+    u32 still = FixerStats_Bad(&fx->st), seen = fx->st.n[UR_RESCUED];
     snprintf(name, sizeof(name), "report_%s.txt", fx->stamp);
+    char span[24];
+    if (fx->later_first == fx->pass_no) snprintf(span, sizeof(span), "Pass %lu", fx->pass_no);
+    else snprintf(span, sizeof(span), "Passes %lu-%lu", fx->later_first, fx->pass_no);
+    if (fx->later_first)
+        snprintf(later, sizeof(later), "%s: %lu fixed, up to %lu tries\n%s", span, fx->later_fixed,
+            fx->cfg.retries_before_skip, fx->later_stopped ? "The last pass was stopped.\n" : "");
+    if (still && seen) snprintf(bad, sizeof(bad), "Still bad: %lu, %lu of them %s\n", still, seen,
+        fx->rescue_on ? "saved in rescue.3ds" : "read right once");
+    else if (still && fx->later_first) snprintf(bad, sizeof(bad), "Still bad: %lu\n", still);
     if (fx->sd_errors) snprintf(sd, sizeof(sd), "SD CARD: %lu file writes failed (full?)\n", fx->sd_errors);
-    return snprintf(out, out_size, "%s%sDetails: %s/\n%s", fx->summary, sd, fx->dir + 3,
+    return snprintf(out, out_size, "%s%s%s%sDetails: %s/\n%s", fx->summary, later, bad, sd, fx->dir + 3,
         (fx->cfg.log && *fx->stamp) ? name : "history.txt");
 }
