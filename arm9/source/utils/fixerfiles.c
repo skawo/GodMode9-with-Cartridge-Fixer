@@ -364,10 +364,11 @@ void FixFiles_Checkpoint(FixCtx* fx, bool force) {
     u32 len = (u32) snprintf(buf, sizeof(buf),
         "magic=" FIX_RESUME_MAGIC "\nmedia=%llu\nimage=%llu\nstamp=%s\nsaved=%s\nprogress=%lu\n"
         "pass_no=%lu\npass_mode=%lu\npart=%lu\nexefs=%lu\nl3=%lu\nelapsed=%llu\nbytes_done=%llu\n"
-        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nprev_bad=%lu\nprev_unsaved=%lu\n", fx->media_id,
-        fx->image_size, fx->stamp, date, progress, fx->pass_no, fx->mode, part, exefs, l3, ff_elapsed(fx),
-        fx->st.bytes_done - min(fx->redo_bytes, fx->st.bytes_done), fx->st.bytes_total, fx->st.transfer_errors,
-        fx->st.near_misses, fx->st.ok_listed, fx->prev_bad, fx->prev_unsaved);
+        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nprev_bad=%lu\nprev_unsaved=%lu\nidle_passes=%lu\n",
+        fx->media_id, fx->image_size, fx->stamp, date, progress, fx->pass_no, fx->mode, part, exefs, l3,
+        ff_elapsed(fx), fx->st.bytes_done - min(fx->redo_bytes, fx->st.bytes_done), fx->st.bytes_total,
+        fx->st.transfer_errors, fx->st.near_misses, fx->st.ok_listed, fx->prev_bad, fx->prev_unsaved,
+        fx->idle_passes);
     // counts without what a resume checks again (see redo_n)
     for (u32 i = 0; (i < UR_COUNT) && (len < sizeof(buf)); i++)
         len += (u32) snprintf(buf + len, sizeof(buf) - len, "n%lu=%lu\n", i,
@@ -448,6 +449,7 @@ bool FixFiles_LoadResume(FixCtx* fx) {
     if (ff_kv(text, "ok_listed", &v)) fx->st.ok_listed = (u32) v;
     if (ff_kv(text, "prev_bad", &v)) fx->prev_bad = (u32) v;
     if (ff_kv(text, "prev_unsaved", &v)) fx->prev_unsaved = (u32) v;
+    if (ff_kv(text, "idle_passes", &v)) fx->idle_passes = (u32) min(v, (u64) FIX_STABLE_IDLE_PASSES);
     for (u32 i = 0; i < UR_COUNT; i++) {
         char key[8];
         snprintf(key, sizeof(key), "n%lu", i);

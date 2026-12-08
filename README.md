@@ -136,7 +136,7 @@ Selecting **Fix cartridge corruption** opens a pre-flight screen with three page
 
 Pass:
 - **Mode** - Full pass, Retry bad blocks (only the blocks the last pass left bad), or Scan only (lists the bad blocks, fixes nothing).
-- **Passes** - passes in a row: 1, 2, 3, 5, 10, or Until stable. Passes after the first only retry the bad blocks. Until stable keeps going while passes repair blocks. After a pass that repairs fewer than 1 block in 20, the retry and stuck limits double (up to 10000 and 1000). It stops when a pass at those limits repairs nothing, or after 50 passes.
+- **Passes** - passes in a row: 1, 2, 3, 5, 10, or Until stable. Passes after the first only retry the bad blocks. Until stable keeps going while passes repair blocks. After a pass that repairs fewer than 1 block in 20, the retry and stuck limits double (up to 10000 and 1000). It stops after 5 passes in a row at those limits that repair nothing, or after 50 passes.
 - **Rescue image** - save every verified block to the SD card (see below).
 - **Autoskip bad blocks** - automatically skip a block once the retry limit is reached.
 - **Write report** - write a report of the pass as it goes.

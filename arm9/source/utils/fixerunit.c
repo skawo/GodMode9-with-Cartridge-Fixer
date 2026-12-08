@@ -71,6 +71,8 @@ typedef struct {
     bool from_rescue;   // some sectors an earlier pass read right came from the rescue image
     bool ref_used, ref_unfit;
     u32 near_misses;
+    u32 found_at;       // the read that completed the right data (0: not found by reading)
+    u32 changes;        // re-reads of a wrong sector that gave other wrong data
 } FixWork;
 
 static u8* scratch = NULL;
@@ -290,6 +292,7 @@ static void fx_capture(FixCtx* fx, FixWork* w, u8* out) {
     fx_output(fx, w->u, w->raw + w->head, out);
     FixRescue_Write(fx, w->span_off, w->raw, w->span_len, true);
     w->captured = true;
+    w->found_at = w->attempts;
 }
 
 static bool fx_alloc_good(FixWork* w) {
@@ -371,7 +374,10 @@ static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved) {
         } else if (w->prev) {
             u8* old = w->prev + (s * FIX_SECTOR);
             bool changed = memcmp(dst, old, FIX_SECTOR) != 0;
-            if (changed) *moved = true;
+            if (changed) {
+                *moved = true;
+                w->changes++;
+            }
             if (w->same) w->same[s] = changed ? 0 : (u16) min(w->same[s] + 1u, 0xFFFFu);
             memcpy(old, dst, FIX_SECTOR);
         }
@@ -615,6 +621,25 @@ static void fx_wrong_sectors(const FixWork* w, char* out, u32 size) {
     snprintf(out + len, size - len, " of %lu still wrong", w->nsec);
 }
 
+// The report's account of a block. Tries: what the retry limit counts (re-reading
+// 2 sectors of 8 is a quarter); the count starts again (3 times at most) whenever
+// the block reads right.
+static void fx_detail(FixCtx* fx, const FixWork* w, bool kept_sectors, u64 ms, char* out, u32 size) {
+    char wrong[64] = { 0 }, found[40] = { 0 }, changed[48] = { 0 };
+    if (kept_sectors && w->n_bad) fx_wrong_sectors(w, wrong, sizeof(wrong));
+    if (w->found_at) snprintf(found, sizeof(found), ", right data at read %lu", w->found_at);
+    // "unstable" only counts in the search without known data: here, is the wrong data stuck or moving?
+    if (w->same) snprintf(changed, sizeof(changed), ", wrong data changed %lu times", w->changes);
+    snprintf(out, size, "tries %lu (limit %lu), reads %lu (whole block %lu, single sectors %lu), "
+        "unstable %lu%s, combos %lu, near misses %lu%s%s%s%s%s%s, %llu ms", w->tries, fx->cfg.retries_before_skip,
+        w->attempts, w->full_reads, w->targeted_reads, w->n_vals,
+        w->overflow ? "+" : "", w->combos_tried, w->near_misses, found, changed,
+        w->good_saved ? ", right data from rescue image" :
+        w->ref_unfit ? ", REFERENCE DOES NOT FIT" : w->ref_used ? ", reference used" : "",
+        w->u->ref_only ? " (alone: hash table block bad)" : "", w->from_rescue ? ", sectors of earlier passes" : "",
+        wrong, ms);
+}
+
 UnitResult FixUnitRun(FixCtx* fx, const FixUnit* u, u8* out) {
     FixWork w;
     UnitResult r;
@@ -649,18 +674,8 @@ UnitResult FixUnitRun(FixCtx* fx, const FixUnit* u, u8* out) {
     // (never a buffer no read ever filled)
     if (!w.captured && (st == RD_OK) && !stopped) FixRescue_Write(fx, w.span_off, w.raw, w.span_len, false);
 
-    char detail[256] = { 0 }, wrong[64] = { 0 };
-    if (kept_sectors && w.n_bad) fx_wrong_sectors(&w, wrong, sizeof(wrong));
-    // tries: what the retry limit counts (re-reading 2 sectors of 8 is a quarter);
-    // the count starts again (3 times at most) whenever the block reads right
-    if (r != UR_OK)
-        snprintf(detail, sizeof(detail), "tries %lu (limit %lu), reads %lu (whole block %lu, single sectors %lu), "
-            "unstable %lu%s, combos %lu, near misses %lu%s%s%s%s, %llu ms", w.tries, fx->cfg.retries_before_skip,
-            w.attempts, w.full_reads, w.targeted_reads, w.n_vals,
-            w.overflow ? "+" : "", w.combos_tried, w.near_misses, w.good_saved ? ", right data from rescue image" :
-            w.ref_unfit ? ", REFERENCE DOES NOT FIT" : w.ref_used ? ", reference used" : "",
-            u->ref_only ? " (alone: hash table block bad)" : "", w.from_rescue ? ", sectors of earlier passes" : "",
-            wrong, timer_msec(t0));
+    char detail[320] = { 0 };
+    if (r != UR_OK) fx_detail(fx, &w, kept_sectors, timer_msec(t0), detail, sizeof(detail));
     FixFiles_UnitDone(fx, u, r, detail);
     FixerUI_SetUnitState(&(FixerUiUnitState) { .active = false });
     fx_free_work(&w);

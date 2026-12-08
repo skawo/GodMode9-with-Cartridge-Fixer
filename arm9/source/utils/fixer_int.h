@@ -18,6 +18,9 @@
 #define FIX_STABLE_MAX_RETRIES  10000
 #define FIX_STABLE_MAX_STUCK    1000
 #define FIX_STALL_SHARE         20
+// At those limits it stops after this many passes in a row that gain nothing:
+// the last blocks of a worn cartridge heal about once a pass, not every pass.
+#define FIX_STABLE_IDLE_PASSES  5
 
 typedef enum {
     UK_EXTHDR = 0,
@@ -75,6 +78,7 @@ typedef struct {
     bool aborted;
     bool cart_stopped;
     u32 prev_bad, prev_unsaved; // the last pass: still bad, and of those not read right once (FIX_NONE: none)
+    u32 idle_passes;            // "Until stable": passes in a row that gained nothing at the top limits
     u32 refresh_start;          // refresh count when this pass began
     u32 later_fixed;            // fixed by the passes after the first of this run (final summary)
     u32 later_first;            // the first of those passes (0: none yet)

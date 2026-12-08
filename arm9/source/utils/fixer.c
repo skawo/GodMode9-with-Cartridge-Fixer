@@ -415,7 +415,7 @@ static bool fx_escalate(FixCtx* fx) {
 
 // Should another pass follow? "Until stable" goes on while passes gain, with
 // more tries each time a pass gains little, and stops when even the most
-// tries bring nothing.
+// tries bring nothing several passes in a row.
 static bool fx_next_pass(FixCtx* fx) {
     u32 bad = FixerStats_Bad(&fx->st);
     if (fx->aborted || fx->cart_stopped || !bad || (fx->mode == FIXMODE_SCAN)) return false; // a scan repairs nothing
@@ -423,8 +423,10 @@ static bool fx_next_pass(FixCtx* fx) {
     if (fx->pass_no >= FIX_STABLE_MAX_PASSES) return false;
     if (fx->prev_bad == FIX_NONE) return true; // nothing to compare with yet
     u32 gain = fx_gain(fx);
+    if (gain) fx->idle_passes = 0;
     if (gain >= max(1u, fx->prev_bad / FIX_STALL_SHARE)) return true;
-    return fx_escalate(fx) || (gain > 0);
+    if (fx_escalate(fx) || gain) return true;
+    return ++fx->idle_passes < FIX_STABLE_IDLE_PASSES;
 }
 
 static void fx_end_signal(FixCtx* fx, u32 res) {
@@ -478,6 +480,7 @@ static void fx_settings(FixCtx* fx, const FixerConfig* cfg) {
     fx->pass_no = 1;
     fx->mode = fx->cfg.mode;
     fx->prev_bad = fx->prev_unsaved = FIX_NONE;
+    fx->idle_passes = 0;
 }
 
 u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {
