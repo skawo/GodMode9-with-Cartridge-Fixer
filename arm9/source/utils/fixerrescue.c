@@ -99,6 +99,7 @@ void FixRescue_Write(FixCtx* fx, u64 off, const void* data, u32 size, bool trust
     if (trusted) {
         if (!rs_put(fx, off, p, size)) return;
         for (u64 s = s0; s < s1; s++) rs_set(fx, s);
+        fx->rescue_saved = false;
         return;
     }
     for (u64 s = s0; s < s1; ) {
@@ -224,9 +225,10 @@ void FixRescue_Close(FixCtx* fx) {
         fvx_close(&fx->rescue); // flushes the image before its map says it holds data
         fx->rescue_open = false;
     }
+    if (fx->rescue_saved) return; // nothing new since the last save
     rs_header(fx, &h);
     FixFiles_PathOf(fx, path, RES_MAP);
-    FixFiles_Replace(fx, path, &h, sizeof(h), fx->rescue_map, fx->rescue_map_bytes);
+    fx->rescue_saved = FixFiles_Replace(fx, path, &h, sizeof(h), fx->rescue_map, fx->rescue_map_bytes);
     rs_info(fx);
 }
 

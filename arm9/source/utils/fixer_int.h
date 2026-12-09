@@ -108,6 +108,7 @@ typedef struct {
     FIL rescue;
     u8* rescue_map;         // 1 bit per sector: written with trusted data
     u32 rescue_map_bytes;
+    bool rescue_saved;      // the map on the SD card is the one in memory
 
     bool ref_on;
     FIL ref_file;           // gm9/out/<image name>.crh
