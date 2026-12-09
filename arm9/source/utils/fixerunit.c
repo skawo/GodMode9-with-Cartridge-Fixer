@@ -14,8 +14,10 @@ extern bool force_refresh;
 
 #define FIX_CHUNK              0x100000u  // largest plain read (the cart driver's own unit)
 #define FIX_HASH_CHUNK         0x10000u   // decrypt + hash scratch
-#define FIX_MAX_TIMEOUTS       3          // watchdog hits before the cart counts as gone
-#define FIX_FORGIVE_AFTER      200        // good reads that forgive earlier timeouts
+#define FIX_MAX_TIMEOUTS       3          // watchdog hits before the cart is restarted
+#define FIX_FORGIVE_AFTER      200        // good reads that forgive earlier timeouts (and restarts)
+#define FIX_MAX_RESTARTS       3          // slot restarts in a row before the cart counts as gone
+#define FIX_RESTART_PAUSE_MS   2000       // rest before a restart, longer each time
 #define FIX_MAX_XFER_ERRORS    32         // short/failed transfers in a row: unreadable
 #define FIX_MAX_UNSTABLE       32         // sectors whose values are tracked
 #define FIX_MAX_VARIANTS       4          // values kept per tracked sector
@@ -123,6 +125,32 @@ bool FixShouldStop(FixCtx* fx) {
     return fx->aborted || fx->cart_stopped;
 }
 
+// A stalled cartridge is restarted (see fixercart.c), a few times in a row at
+// most; it must come back with the same ID and this image's header.
+static bool fx_cart_restart(FixCtx* fx) {
+    NcsdHeader h;
+    while (fx->cart_id && (fx->restarts_in_row < FIX_MAX_RESTARTS) && !FixShouldStop(fx)) {
+        UINT br = 0;
+        fx->restarts_in_row++;
+        fx->restart_goods = 0;
+        FixFiles_Debug(fx, "cartridge not answering: slot restart %lu of %lu\n", fx->restarts_in_row,
+            (u32) FIX_MAX_RESTARTS);
+        FixerUI_SetStep(STR_FIXER_CART_RESTART, fx->restarts_in_row, FIX_MAX_RESTARTS);
+        FixerUI_Heartbeat();
+        FixerUI_Tick();
+        wait_msec(FIX_RESTART_PAUSE_MS * fx->restarts_in_row);
+        bool back = (FixCart_Restart() == fx->cart_id) && (fvx_lseek(&fx->file, 0) == FR_OK) &&
+            (fvx_read(&fx->file, &h, sizeof(h), &br) == FR_OK) && (br == sizeof(h)) && (h.mediaId == fx->media_id);
+        CTR_TakeReadFlags();
+        FixerUI_SetStep(NULL, 0, 0);
+        if (back) {
+            fx->st.cart_restarts++;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Retries transfer errors. Timeouts (5 s each) are only forgiven after a long run
 // of good reads, so a cartridge that alternates good and dead reads still ends the pass.
 static ReadStatus fu_read(FixCtx* fx, ReadGuard* g, void* buf, u64 off, u32 size, bool refresh) {
@@ -138,6 +166,7 @@ static ReadStatus fu_read(FixCtx* fx, ReadGuard* g, void* buf, u64 off, u32 size
         u32 flags = CTR_TakeReadFlags();
         if (FixerSim_FilterRead((int) fr, buf, size, off, refresh, &flags) == FR_OK) {
             if (g->timeouts && (++g->goods >= FIX_FORGIVE_AFTER)) g->timeouts = g->goods = 0;
+            if (fx->restarts_in_row && (++fx->restart_goods >= FIX_FORGIVE_AFTER)) fx->restarts_in_row = 0;
             return (br != size) ? RD_EOF : RD_OK;
         }
         fx->st.transfer_errors++;
@@ -148,7 +177,11 @@ static ReadStatus fu_read(FixCtx* fx, ReadGuard* g, void* buf, u64 off, u32 size
         g->goods = 0;
         FixerUI_Tick();
         if (++g->timeouts >= FIX_MAX_TIMEOUTS) {
-            fx->cart_stopped = true;
+            if (fx_cart_restart(fx)) {
+                g->timeouts = g->goods = 0;
+                continue;
+            }
+            if (!fx->aborted) fx->cart_stopped = true;
             break;
         }
     }

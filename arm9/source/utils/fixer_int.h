@@ -84,6 +84,9 @@ typedef struct {
     FixerStats st;
     bool aborted;
     bool cart_stopped;
+    u32 cart_id;                // the cartridge's ID (0: an image file, never restarted)
+    u32 restarts_in_row;        // slot restarts since the cartridge last read well for a while
+    u32 restart_goods;          // good reads since the last restart
     u32 prev_bad, prev_unsaved; // the last pass: still bad, and of those not read right once (FIX_NONE: none)
     u32 idle_passes;            // "Until stable": passes in a row that gained nothing at the top limits
     u32 refresh_start;          // refresh count when this pass began
@@ -209,6 +212,9 @@ void FixWeak_Free(FixCtx* fx);
 // After a run: offers to copy the game files over weak blocks, verified in the
 // rescue image, to /luma/titles/<id>/romfs. Uses fx->ncch (partition 0 then).
 void FixExport_Offer(FixCtx* fx, const NcsdHeader* ncsd);
+// fixercart.c: the cartridge itself (on the PC bench, stand-ins)
+u32 FixCart_Id(const char* path);   // the cartridge's ID if `path` is on it, else 0
+u32 FixCart_Restart(void);          // slot power cut, cartridge set up again: its ID (0: none)
 // RomFS names
 void FixNames_Load(FixCtx* fx, u64 lv3_off, u32 lv3_rel, u64 lv3_size, const u8* lvl2, u32 lv3_block_log);
 void FixNames_Free(FixCtx* fx);

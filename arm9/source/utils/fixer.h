@@ -83,6 +83,7 @@ typedef struct {
     u64 bytes_done;         // hashed bytes handled so far
     u64 bytes_total;        // estimate for this pass
     u32 transfer_errors;    // reads retried because of a time-out or a short transfer
+    u32 cart_restarts;      // times the cartridge stalled and came back after a slot restart
     u32 near_misses;        // blocks right after a refresh, then wrong in a plain read
     u32 ok_listed;          // retry pass: listed blocks right at once (n[UR_OK] adds the hash tables read on top)
     u32 ok_around;          // retry pass: blocks next to listed ones, checked and right (also in n[UR_OK])

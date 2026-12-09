@@ -387,6 +387,7 @@ static bool fx_open_image(FixCtx* fx, const char* path, NcsdHeader* ncsd) {
         return false;
     }
     fx->media_id = ncsd->mediaId;
+    fx->cart_id = FixCart_Id(path);
     fx->image_size = (u64) ncsd->size * NCSD_MEDIA_UNIT;
     FixFiles_MakeDir(fx, path);
     return true;

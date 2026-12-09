@@ -970,6 +970,7 @@
 	"FIXER_UI_HELP_B": "B : arrêter (la progression est gardée)",
 	"FIXER_UI_HELP_Y": "Y maintenu : passer un bloc. On peut fermer la 3DS.",
 	"FIXER_COPY_GAPS": "Copie des zones sans hachage",
+	"FIXER_CART_RESTART": "La cartouche ne répond plus : on la relance",
 	"FIXER_REF_MAKING": "Création de la référence",
 	"FIXER_REF_COPYING": "Copie de la référence",
 	"FIXER_REF_CANNOT_USE": "%s\nNe peut pas servir de référence :\n%s\n \nIl faut le même jeu,\nla même version.",

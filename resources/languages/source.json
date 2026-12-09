@@ -970,6 +970,7 @@
 	"FIXER_UI_HELP_B": "B: stop (progress is kept)",
 	"FIXER_UI_HELP_Y": "Hold Y: skip a block. The lid can be closed.",
 	"FIXER_COPY_GAPS": "Copying the areas without a hash",
+	"FIXER_CART_RESTART": "Cartridge not answering: restarting it",
 	"FIXER_REF_MAKING": "Making the reference",
 	"FIXER_REF_COPYING": "Copying the reference",
 	"FIXER_REF_CANNOT_USE": "%s\nCannot be used as a reference:\n%s\n \nIt must be the same game,\nsame version.",

@@ -550,11 +550,11 @@ static void ff_history(FixCtx* fx, bool completed) {
     else snprintf(ok, sizeof(ok), "%lu", n[UR_OK]);
     snprintf(line, sizeof(line), "%s | pass %lu %-16s | %3llu:%02llu:%02llu | ok %s fixed %lu rescued %lu "
         "unfixable %lu skipped %lu short %lu unreadable %lu unverifiable %lu scan_bad %lu | still bad %lu | "
-        "retry limit %lu | refreshes %lu | transfer errors %lu | near misses %lu | %s\n", date, fx->pass_no,
-        FixerMode_Name(fx->mode), s / 3600, (s / 60) % 60, s % 60, ok, n[UR_FIXED], n[UR_RESCUED],
+        "retry limit %lu | refreshes %lu | transfer errors %lu | cart restarts %lu | near misses %lu | %s\n", date,
+        fx->pass_no, FixerMode_Name(fx->mode), s / 3600, (s / 60) % 60, s % 60, ok, n[UR_FIXED], n[UR_RESCUED],
         n[UR_UNFIXABLE], n[UR_SKIPPED], n[UR_SHORT], n[UR_UNREADABLE], n[UR_UNVERIFIABLE], n[UR_SCAN_BAD],
         FixerStats_Bad(&fx->st), fx->cfg.retries_before_skip, CTR_GetRefreshCount() - fx->refresh_start,
-        fx->st.transfer_errors, fx->st.near_misses,
+        fx->st.transfer_errors, fx->st.cart_restarts, fx->st.near_misses,
         completed ? "completed" : fx->cart_stopped ? "CARTRIDGE STOPPED" : "aborted");
     ff_append(fx, "history.txt", line, strlen(line));
     ff_report(fx, "\n%s", line);
