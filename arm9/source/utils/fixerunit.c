@@ -25,6 +25,8 @@ extern bool force_refresh;
 #define FIX_MAX_BUDGET_RESETS  3
 #define FIX_BATCH_BYTES        0x40000u   // batched read for runs of small blocks
 #define FIX_RETRY_SECTORS      8          // re-reading this many sectors costs one retry
+#define FIX_OVERRULE_EVERY     64         // rounds between two checks that the reference is not wrong
+#define FIX_KEYSTREAM_MAX      0x10000u   // spans up to this size get their keystream cached
 
 typedef enum {
     RD_OK = 0,
@@ -73,6 +75,7 @@ typedef struct {
     u32 near_misses;
     u32 found_at;       // the read that completed the right data (0: not found by reading)
     u32 changes;        // re-reads of a wrong sector that gave other wrong data
+    u8* ks;             // reference of decrypted data: the span's keystream (checks without the cipher)
 } FixWork;
 
 static u8* scratch = NULL;
@@ -166,12 +169,20 @@ bool FixCheckBlock(FixCtx* fx, const u8* data, u32 rel, u32 size, UnitKind kind,
     return FixHashBlock(fx, data, rel, size, kind, h) && (memcmp(h, expected, 32) == 0);
 }
 
+// Sector s of the span holding `data` (as on the cartridge): does it match the reference?
+static bool fx_ref_right(FixCtx* fx, const FixWork* w, u32 s, const u8* data) {
+    static u8 plain[FIX_SECTOR] __attribute__((aligned(32)));
+    if (!w->ks) return FixRef_SectorRight(fx, data, w->u->ncch_rel - w->head + (s * FIX_SECTOR), w->u->kind,
+        w->refh + (s * fx->ref_hash_size));
+    const u8* k = w->ks + (s * FIX_SECTOR);
+    for (u32 i = 0; i < FIX_SECTOR; i++) plain[i] = data[i] ^ k[i];
+    return FixRef_PlainRight(fx, plain, w->refh + (s * fx->ref_hash_size));
+}
+
 // With the right data, only the bytes of the block count (the span can run past
 // its end); with reference hashes, the whole sector (see fx_settle_edges).
 static bool fx_sector_right(FixCtx* fx, const FixWork* w, u32 s) {
-    if (!w->good)
-        return FixRef_SectorRight(fx, w->raw + (s * FIX_SECTOR), w->u->ncch_rel - w->head + (s * FIX_SECTOR),
-            w->u->kind, w->refh + (s * fx->ref_hash_size));
+    if (!w->good) return fx_ref_right(fx, w, s, w->raw + (s * FIX_SECTOR));
     u32 a = max(s * FIX_SECTOR, w->head), b = min((s + 1) * FIX_SECTOR, w->head + w->u->size);
     return (a >= b) || !memcmp(w->raw + a, w->good + a, b - a);
 }
@@ -316,12 +327,35 @@ static bool fx_good_from_rescue(FixCtx* fx, FixWork* w, u8* out) {
     return true;
 }
 
+// Reference hashes of decrypted data: the cipher is a keystream XOR, so the
+// span's keystream is made once and every sector check is a hash alone (the
+// cipher set up for each of the thousands of re-reads cost more than the read).
+// Checked once against the cipher itself; no keystream if they differ.
+static void fx_keystream(FixCtx* fx, FixWork* w) {
+    static u8 test[FIX_SECTOR] __attribute__((aligned(32)));
+    u32 rel = w->u->ncch_rel - w->head;
+    if (!FixRef_Decrypts(fx) || (w->span_len > FIX_KEYSTREAM_MAX) || !(w->ks = (u8*) calloc(1, w->span_len))) return;
+    FixDecrypt(fx, w->ks, rel, w->span_len, w->u->kind);
+    for (u32 i = 0; i < FIX_SECTOR; i++) test[i] = (u8) (i * 7 + 1);
+    FixDecrypt(fx, test, rel, FIX_SECTOR, w->u->kind);
+    for (u32 i = 0; i < FIX_SECTOR; i++) {
+        if (test[i] == (u8) ((i * 7 + 1) ^ w->ks[i])) continue;
+        FixFiles_Debug(fx, "keystream check failed at %llX: sector checks go through the cipher\n", w->span_off);
+        free(w->ks);
+        w->ks = NULL;
+        return;
+    }
+}
+
 static bool fx_ref_hashes(FixCtx* fx, FixWork* w) {
     if (w->refh) return true;
     if (!fx->ref_on) return false;
     w->refh = (u8*) malloc(w->nsec * fx->ref_hash_size);
     if (!w->bad) w->bad = (u8*) malloc(w->nsec);
-    if (w->refh && w->bad && FixRef_Hashes(fx, w->span_off, w->nsec, w->refh)) return (w->ref_used = true);
+    if (w->refh && w->bad && FixRef_Hashes(fx, w->span_off, w->nsec, w->refh)) {
+        fx_keystream(fx, w);
+        return (w->ref_used = true);
+    }
     free(w->refh);
     w->refh = NULL;
     return false;
@@ -358,20 +392,24 @@ static bool fx_hash_overrules(FixCtx* fx, FixWork* w) {
     return true;
 }
 
-// Re-reads the sectors not right yet. *moved: one read right or showed new data.
-static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved) {
-    *moved = false;
+// Re-reads the sectors not right yet. *moved: one read right or showed new data;
+// *turned: one read right.
+static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved, bool* turned) {
+    *moved = *turned = false;
     for (u32 s = 0, done = 0; s < w->nsec; s++) {
         if (!w->bad[s]) continue;
         u8* dst = w->raw + (s * FIX_SECTOR);
         ReadStatus st = fx_read_sector(fx, w, s);
         if (st != RD_OK) return st;
+        if (!(++done & 0x3F)) FixerUI_Tick();
         if (fx_sector_right(fx, w, s)) {
             w->bad[s] = 0;
             w->n_bad--;
             if (w->same) w->same[s] = 0;
-            *moved = true;
-        } else if (w->prev) {
+            *moved = *turned = true;
+            continue;
+        }
+        if (w->prev) {
             u8* old = w->prev + (s * FIX_SECTOR);
             bool changed = memcmp(dst, old, FIX_SECTOR) != 0;
             if (changed) {
@@ -381,7 +419,6 @@ static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved) {
             if (w->same) w->same[s] = changed ? 0 : (u16) min(w->same[s] + 1u, 0xFFFFu);
             memcpy(old, dst, FIX_SECTOR);
         }
-        if (!(++done & 0x3F)) FixerUI_Tick();
     }
     fx_settle_edges(fx, w);
     return RD_OK;
@@ -436,6 +473,7 @@ static void fx_free_work(FixWork* w) {
     free(w->refh);
     free(w->bad);
     free(w->same);
+    free(w->ks);
 }
 
 // The right data, if already saved, stays. RD_STOP: the caller tells aborted from stopped.
@@ -491,7 +529,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
     // though the reference says otherwise
     if (w->n_bad && w->from_rescue && !w->good && !w->u->ref_only) fx_hash_overrules(fx, w);
     while (true) {
-        bool confirm = !w->n_bad, moved = false;
+        bool confirm = !w->n_bad, moved = false, turned = false;
         u32 reread = w->n_bad;
         if (confirm && !w->captured) { // every sector has read right once
             // reference hashes say right, the block's own hash must agree
@@ -511,7 +549,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
             }
         }
         if (confirm) fx_show(fx, w, r, STR_FIXER_UI_CONFIRMING);
-        ReadStatus st = confirm ? fx_full_read(fx, w, false) : fx_bad_read(fx, w, &moved);
+        ReadStatus st = confirm ? fx_full_read(fx, w, false) : fx_bad_read(fx, w, &moved, &turned);
         if (st != RD_OK) return fx_read_failed(w, st);
         w->attempts++;
         if (confirm) {
@@ -521,7 +559,11 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
             if (!w->n_bad && !--r->confirm_left) return UR_FIXED;
         } else w->targeted_reads++;
         if (!w->n_bad) continue; // every sector right now: confirmation next
-        if (!confirm && w->refh && !w->good && moved && fx_hash_overrules(fx, w)) continue;
+        // the reference wrong on a sector only shows once the others are right:
+        // the block's hash is checked when a sector turns right (and now and then),
+        // not on every round (it cost more than the reads themselves)
+        if (!confirm && w->refh && !w->good && (turned || !(w->targeted_reads % FIX_OVERRULE_EVERY)) &&
+            fx_hash_overrules(fx, w)) continue;
         UnitResult verdict;
         if (confirm) { // a near miss: no proof of a stuck block, only the retry limit applies
             w->near_misses++;

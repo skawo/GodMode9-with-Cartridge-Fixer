@@ -481,13 +481,21 @@ bool FixRef_Hashes(FixCtx* fx, u64 off, u32 nsec, u8* out) {
     return true;
 }
 
-bool FixRef_SectorRight(FixCtx* fx, const u8* raw, u32 rel, UnitKind kind, const u8* want) {
-    static u8 sector[FIX_SECTOR] __attribute__((aligned(32)));
+bool FixRef_Decrypts(const FixCtx* fx) {
+    return fx->ref_decrypt & (1u << fx->part);
+}
+
+bool FixRef_PlainRight(const FixCtx* fx, const u8* sector, const u8* want) {
     u8 h[32];
-    memcpy(sector, raw, FIX_SECTOR);
-    if (fx->ref_decrypt & (1u << fx->part)) FixDecrypt(fx, sector, rel, FIX_SECTOR, kind);
     sha_init(SHA256_MODE);
     sha_update(sector, FIX_SECTOR);
     sha_get(h);
     return !memcmp(h, want, fx->ref_hash_size);
+}
+
+bool FixRef_SectorRight(FixCtx* fx, const u8* raw, u32 rel, UnitKind kind, const u8* want) {
+    static u8 sector[FIX_SECTOR] __attribute__((aligned(32)));
+    memcpy(sector, raw, FIX_SECTOR);
+    if (FixRef_Decrypts(fx)) FixDecrypt(fx, sector, rel, FIX_SECTOR, kind);
+    return FixRef_PlainRight(fx, sector, want);
 }

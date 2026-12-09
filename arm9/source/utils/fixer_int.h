@@ -187,6 +187,10 @@ void FixRef_Close(FixCtx* fx);
 bool FixRef_Hashes(FixCtx* fx, u64 off, u32 nsec, u8* out);
 // Does a sector as read (`rel`: its offset in the NCCH) match the reference hash?
 bool FixRef_SectorRight(FixCtx* fx, const u8* raw, u32 rel, UnitKind kind, const u8* want);
+// The same for a sector already in the form the reference hashed (decrypted or not).
+bool FixRef_PlainRight(const FixCtx* fx, const u8* sector, const u8* want);
+// Are this partition's reference hashes of decrypted data (the cartridge's is encrypted)?
+bool FixRef_Decrypts(const FixCtx* fx);
 // RomFS names
 void FixNames_Load(FixCtx* fx, u64 lv3_off, u32 lv3_rel, u64 lv3_size, const u8* lvl2, u32 lv3_block_log);
 void FixNames_Free(FixCtx* fx);
