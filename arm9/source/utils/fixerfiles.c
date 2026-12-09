@@ -179,8 +179,9 @@ void FixOff_Free(FixOffList* l) {
 }
 
 // Lines "kind part index 0xoffset 0xsize RESULT"; the first '#' line names the
-// image the list belongs to (another image: no list).
-static bool ff_load_list(const FixCtx* fx, const char* name, FixOffList* l) {
+// image the list belongs to (another image: no list). `around`: also this many
+// level-3 blocks on each side of each listed one.
+static bool ff_load_list(const FixCtx* fx, const char* name, FixOffList* l, u32 around) {
     char path[FIX_PATH_MAX];
     FixFiles_PathOf(fx, path, name);
     u64 size = fvx_qsize(path);
@@ -203,8 +204,12 @@ static bool ff_load_list(const FixCtx* fx, const char* name, FixOffList* l) {
         unsigned long part, index;
         unsigned long long off, len;
         if ((*p != '#') && (sscanf(p, "%15s %lu %lu %llx %llx", kind, &part, &index, &off, &len) == 5) &&
-            (off < fx->image_size))
-            FixOff_Add(l, off, min(len, fx->image_size - off));
+            (off < fx->image_size)) {
+            if (around && !strcmp(kind, "l3") && len && (len <= 0x10000)) {
+                u64 a = (off > around * len) ? off - (around * len) : 0;
+                FixOff_Add(l, a, min(off + ((around + 1) * len), fx->image_size) - a);
+            } else FixOff_Add(l, off, min(len, fx->image_size - off));
+        }
         p = eol ? eol + 1 : NULL;
     }
     free(text);
@@ -214,13 +219,20 @@ static bool ff_load_list(const FixCtx* fx, const char* name, FixOffList* l) {
 
 bool FixFiles_LoadRetryList(FixCtx* fx) {
     FixOff_Free(&fx->retry);
-    return ff_load_list(fx, "bad.txt", &fx->retry);
+    FixOff_Free(&fx->retry_core);
+    if (!ff_load_list(fx, "bad.txt", &fx->retry_core, 0)) return false;
+    if (!ff_load_list(fx, "bad.txt", &fx->retry, FIX_NEIGHBOUR_BLOCKS)) { // no memory: the list alone
+        FixOff_Free(&fx->retry);
+        for (u32 i = 0; i < fx->retry_core.n; i++) // a block left out would never be retried: no list then
+            if (!FixOff_Add(&fx->retry, fx->retry_core.r[i].off, fx->retry_core.r[i].size)) return false;
+    }
+    return true;
 }
 
 bool FixFiles_LoadBadNew(FixCtx* fx, FixOffList* list) {
     ff_flush_unver(fx);
     ff_flush(fx);
-    return ff_load_list(fx, "bad_new.txt", list);
+    return ff_load_list(fx, "bad_new.txt", list, 0);
 }
 
 void FixFiles_Free(FixCtx* fx) {
@@ -318,7 +330,10 @@ void FixFiles_UnitDone(FixCtx* fx, const FixUnit* u, UnitResult r, const char* d
     if (((u->kind != UK_L3) && (u->kind != UK_EXEFS_FILE)) || !u->expected) fx->redo_n[r]++;
     // only blocks with a resume point of their own: the rest is read again on resume
     if ((r == UR_OK) && (fx->mode == FIXMODE_RETRY) && u->expected && ((u->kind == UK_L3) ||
-        (u->kind == UK_EXEFS_FILE)) && FixOff_Has(&fx->retry, u->off)) fx->st.ok_listed++;
+        (u->kind == UK_EXEFS_FILE))) {
+        if (FixOff_Has(&fx->retry_core, u->off)) fx->st.ok_listed++;
+        else if (FixOff_Has(&fx->retry, u->off)) fx->st.ok_around++;
+    }
     if (r == UR_OK) return;
     FixerUI_SetStats(&fx->st);
     if ((r == UR_UNVERIFIABLE) && ff_merge_unver(fx, u)) return;
@@ -364,10 +379,11 @@ void FixFiles_Checkpoint(FixCtx* fx, bool force) {
     u32 len = (u32) snprintf(buf, sizeof(buf),
         "magic=" FIX_RESUME_MAGIC "\nmedia=%llu\nimage=%llu\nstamp=%s\nsaved=%s\nprogress=%lu\n"
         "pass_no=%lu\npass_mode=%lu\npart=%lu\nexefs=%lu\nl3=%lu\nelapsed=%llu\nbytes_done=%llu\n"
-        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nprev_bad=%lu\nprev_unsaved=%lu\nidle_passes=%lu\n",
+        "bytes_total=%llu\nxfer=%lu\nnear=%lu\nok_listed=%lu\nok_around=%lu\nprev_bad=%lu\nprev_unsaved=%lu\n"
+        "idle_passes=%lu\n",
         fx->media_id, fx->image_size, fx->stamp, date, progress, fx->pass_no, fx->mode, part, exefs, l3,
         ff_elapsed(fx), fx->st.bytes_done - min(fx->redo_bytes, fx->st.bytes_done), fx->st.bytes_total,
-        fx->st.transfer_errors, fx->st.near_misses, fx->st.ok_listed, fx->prev_bad, fx->prev_unsaved,
+        fx->st.transfer_errors, fx->st.near_misses, fx->st.ok_listed, fx->st.ok_around, fx->prev_bad, fx->prev_unsaved,
         fx->idle_passes);
     // counts without what a resume checks again (see redo_n)
     for (u32 i = 0; (i < UR_COUNT) && (len < sizeof(buf)); i++)
@@ -447,6 +463,7 @@ bool FixFiles_LoadResume(FixCtx* fx) {
     if (ff_kv(text, "xfer", &v)) fx->st.transfer_errors = (u32) v;
     if (ff_kv(text, "near", &v)) fx->st.near_misses = (u32) v;
     if (ff_kv(text, "ok_listed", &v)) fx->st.ok_listed = (u32) v;
+    if (ff_kv(text, "ok_around", &v)) fx->st.ok_around = (u32) v;
     if (ff_kv(text, "prev_bad", &v)) fx->prev_bad = (u32) v;
     if (ff_kv(text, "prev_unsaved", &v)) fx->prev_unsaved = (u32) v;
     if (ff_kv(text, "idle_passes", &v)) fx->idle_passes = (u32) min(v, (u64) FIX_STABLE_IDLE_PASSES);
@@ -483,6 +500,7 @@ bool FixerHasResume(const char* path, char* desc, u32 desc_size) {
         text = NULL;
     }
     FixOff_Free(&fx->retry);
+    FixOff_Free(&fx->retry_core);
     bool found = (text != NULL);
     if (found && desc) {
         char saved[24] = "?";
@@ -501,8 +519,9 @@ u32 FixerRetryCount(const char* path) {
     FixCtx* fx = ff_ctx(path);
     if (!fx) return 0;
     if (ff_probe(fx, path)) FixFiles_LoadRetryList(fx);
-    u32 n = fx->retry.n;
+    u32 n = fx->retry_core.n;
     FixOff_Free(&fx->retry);
+    FixOff_Free(&fx->retry_core);
     free(fx);
     return n;
 }
@@ -514,14 +533,14 @@ void FixerDropResume(const char* path) {
 }
 
 static void ff_history(FixCtx* fx, bool completed) {
-    char line[448], date[24], ok[48];
+    char line[480], date[24], ok[80];
     const u32* n = fx->st.n;
     u64 s = ff_elapsed(fx);
     ff_date(date, sizeof(date), false);
-    // a retry pass reads the hash tables on top of its list: counted apart
+    // a retry pass reads the hash tables, and the blocks around its list, on top: counted apart
     if (fx->mode == FIXMODE_RETRY)
-        snprintf(ok, sizeof(ok), "%lu (+%lu hash table blocks)", fx->st.ok_listed,
-            n[UR_OK] - min(fx->st.ok_listed, n[UR_OK]));
+        snprintf(ok, sizeof(ok), "%lu (+%lu hash table blocks, +%lu blocks around)", fx->st.ok_listed,
+            n[UR_OK] - min(fx->st.ok_listed + fx->st.ok_around, n[UR_OK]), fx->st.ok_around);
     else snprintf(ok, sizeof(ok), "%lu", n[UR_OK]);
     snprintf(line, sizeof(line), "%s | pass %lu %-16s | %3llu:%02llu:%02llu | ok %s fixed %lu rescued %lu "
         "unfixable %lu skipped %lu short %lu unreadable %lu unverifiable %lu scan_bad %lu | still bad %lu | "

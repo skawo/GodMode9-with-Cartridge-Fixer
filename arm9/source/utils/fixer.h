@@ -85,6 +85,7 @@ typedef struct {
     u32 transfer_errors;    // reads retried because of a time-out or a short transfer
     u32 near_misses;        // blocks right after a refresh, then wrong in a plain read
     u32 ok_listed;          // retry pass: listed blocks right at once (n[UR_OK] adds the hash tables read on top)
+    u32 ok_around;          // retry pass: blocks next to listed ones, checked and right (also in n[UR_OK])
 } FixerStats;
 
 // Blocks still bad after a pass (what the next retry pass will look at).

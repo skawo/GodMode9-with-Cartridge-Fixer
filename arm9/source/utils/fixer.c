@@ -361,7 +361,7 @@ static void fx_pass(FixCtx* fx, const NcsdHeader* ncsd) {
     // also those a resume skips (bytes_done counts them)
     fx->st.bytes_total = 0;
     if (fx->mode == FIXMODE_RETRY)
-        for (u32 i = 0; i < fx->retry.n; i++) fx->st.bytes_total += fx->retry.r[i].size;
+        for (u32 i = 0; i < fx->retry_core.n; i++) fx->st.bytes_total += fx->retry_core.r[i].size;
     else for (u32 i = 0; i < 8; i++) fx->st.bytes_total += (u64) ncsd->partitions[i].size * NCSD_MEDIA_UNIT;
     FixFiles_BeginPass(fx);
     FixerUI_SetStats(&fx->st); // counts restored by a resume, base of the time estimate
@@ -529,6 +529,7 @@ u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {
     FixerUI_End(); // nothing to do if it never began
     if (res != FIXRES_REFERENCE) fx_end_signal(fx, res);
     FixOff_Free(&fx->retry);
+    FixOff_Free(&fx->retry_core);
     FixFiles_Free(fx);
     free(fx);
     return res;

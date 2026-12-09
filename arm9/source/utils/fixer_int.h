@@ -22,6 +22,10 @@
 // At those limits it stops after this many passes in a row that gain nothing:
 // the last blocks of a worn cartridge heal about once a pass, not every pass.
 #define FIX_STABLE_IDLE_PASSES  5
+// A retry pass also checks this many level-3 blocks on each side of a listed
+// one: re-reading a block tens of thousands of times wears its neighbours
+// (read disturb). Seen on a cartridge: 26 of 28 new bad blocks 1 to 16 blocks away.
+#define FIX_NEIGHBOUR_BLOCKS    16
 
 typedef enum {
     UK_EXTHDR = 0,
@@ -85,7 +89,8 @@ typedef struct {
     u32 later_first;            // the first of those passes (0: none yet)
     bool later_stopped;
 
-    FixOffList retry;       // retry pass: ranges of the blocks to look at
+    FixOffList retry;       // retry pass: ranges of the blocks to look at, neighbours included
+    FixOffList retry_core;  // the listed blocks alone (progress, "right at once")
     // last level-3 blocks reported as unverifiable, merged into one report line
     u64 unver_off, unver_size;
     u32 unver_first, unver_count, unver_part;
@@ -229,7 +234,7 @@ static inline bool FixGood(UnitResult r) {
 // tables it reads on top filled the bar at once. Only ExeFS files and level-3
 // blocks have a resume point of their own; the rest is checked again (redo_bytes).
 static inline void FixAddBytes(FixCtx* fx, UnitKind kind, u64 off, u32 size) {
-    if ((fx->mode == FIXMODE_RETRY) && !FixOff_Has(&fx->retry, off)) return;
+    if ((fx->mode == FIXMODE_RETRY) && !FixOff_Has(&fx->retry_core, off)) return;
     fx->st.bytes_done += size;
     if ((kind != UK_EXEFS_FILE) && (kind != UK_L3)) fx->redo_bytes += size;
 }
