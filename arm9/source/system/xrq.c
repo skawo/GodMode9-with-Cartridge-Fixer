@@ -20,6 +20,13 @@
 #define SP_DUMPLEN (0x80)
 extern u32 __text_s, __text_e;
 
+// newlib's own assert (strtod's hex parser has one) prints to stderr: that
+// pulls in fiprintf and stdio, ~12 KB of code space. Trap like assert() does.
+void __assert_func(const char* file, int line, const char* func, const char* expr) {
+    (void) file; (void) line; (void) func; (void) expr;
+    __builtin_trap();
+}
+
 static bool sp_dumpable(u32 sp, u32 *sp_lower, u32 *sp_upper)
 {
     if ((sp >= __STACK_TOP) || (sp < (__STACK_TOP - __STACK_LEN)))
