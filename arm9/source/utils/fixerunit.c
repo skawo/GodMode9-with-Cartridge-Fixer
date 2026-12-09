@@ -27,6 +27,10 @@ extern bool force_refresh;
 #define FIX_RETRY_SECTORS      8          // re-reading this many sectors costs one retry
 #define FIX_OVERRULE_EVERY     64         // rounds between two checks that the reference is not wrong
 #define FIX_KEYSTREAM_MAX      0x10000u   // spans up to this size get their keystream cached
+#define FIX_VOTE_SECTORS       8          // blocks up to this many sectors are put to the vote
+#define FIX_VOTE_FIRST         16         // first vote after this many wrong reads, then at each doubling
+#define FIX_VOTE_JUDGE         64         // wrong reads before a vote can be given up
+#define FIX_VOTE_HOPELESS      64         // doubtful bits past which wrong reads are not a few weak bits
 
 typedef enum {
     RD_OK = 0,
@@ -76,7 +80,17 @@ typedef struct {
     u32 found_at;       // the read that completed the right data (0: not found by reading)
     u32 changes;        // re-reads of a wrong sector that gave other wrong data
     u8* ks;             // reference of decrypted data: the span's keystream (checks without the cipher)
+    FixVote** votes;    // per sector: its wrong reads bit by bit (NULL: no voting)
+    u32 voted;          // sectors (with the reference) or blocks rebuilt by vote
+    u32 vote_tried;     // candidates the votes checked
+    u32 vote_last;      // reads of the last whole-block vote (no reference)
 } FixWork;
+
+typedef struct {
+    FixCtx* fx;
+    const FixWork* w;
+    u32 s;
+} VoteCtx;
 
 static u8* scratch = NULL;
 
@@ -392,6 +406,14 @@ static bool fx_hash_overrules(FixCtx* fx, FixWork* w) {
     return true;
 }
 
+// Counting a read's bits costs about as much as the read: not done once the
+// right data is known.
+static void fx_vote_add(FixWork* w, u32 s, const u8* data) {
+    if (!w->votes || w->good) return;
+    if (!w->votes[s]) w->votes[s] = FixVote_New();
+    if (w->votes[s]) FixVote_Add(w->votes[s], data);
+}
+
 // Re-reads the sectors not right yet. *moved: one read right or showed new data;
 // *turned: one read right.
 static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved, bool* turned) {
@@ -409,6 +431,7 @@ static ReadStatus fx_bad_read(FixCtx* fx, FixWork* w, bool* moved, bool* turned)
             *moved = *turned = true;
             continue;
         }
+        fx_vote_add(w, s, dst);
         if (w->prev) {
             u8* old = w->prev + (s * FIX_SECTOR);
             bool changed = memcmp(dst, old, FIX_SECTOR) != 0;
@@ -474,6 +497,8 @@ static void fx_free_work(FixWork* w) {
     free(w->bad);
     free(w->same);
     free(w->ks);
+    for (u32 s = 0; w->votes && (s < w->nsec); s++) free(w->votes[s]);
+    free(w->votes);
 }
 
 // The right data, if already saved, stays. RD_STOP: the caller tells aborted from stopped.
@@ -518,6 +543,109 @@ static UnitResult fx_sectors_wrong(FixCtx* fx, FixWork* w, RepairState* r, u32 r
         r->stuck ? STR_FIXER_UI_SAME_AGAIN : STR_FIXER_UI_SECTORS_AGAIN);
 }
 
+// Voting, the way out for a sector the chip never gives right: at 16 wrong reads,
+// then at each doubling, the bits' majority is checked, then its most doubtful
+// bits both ways (more of them as the reads add up and the vote gets sharper).
+static u32 fx_vote_doubt(u32 reads, bool cheap_check) {
+    u32 k = (reads < 64) ? 0 : (reads < 128) ? 8 : (reads < 256) ? 10 : (reads < 512) ? 12 : 14;
+    return cheap_check ? k : min(k, 8u); // a block hash (or the cipher) per candidate costs more
+}
+
+static inline bool fx_vote_due(u32 reads) {
+    return (reads >= FIX_VOTE_FIRST) && !(reads & (reads - 1));
+}
+
+// Many doubtful bits after enough reads: the chip gives other data, not the right
+// data with a few weak bits. Only the majority is checked, then the vote is over.
+static inline bool fx_vote_hopeless(u32 reads, u32 doubtful) {
+    return (reads >= FIX_VOTE_JUDGE) && (doubtful > FIX_VOTE_HOPELESS);
+}
+
+static void fx_vote_tick(void) {
+    static u32 n = 0;
+    if (++n & 0xFF) return;
+    FixerUI_Heartbeat(); // hashing, not waiting on the cartridge
+    FixerUI_Tick();
+}
+
+static bool fx_vote_check_sector(void* ctx, const u8* data) {
+    const VoteCtx* c = (const VoteCtx*) ctx;
+    fx_vote_tick();
+    return fx_ref_right(c->fx, c->w, c->s, data);
+}
+
+static bool fx_vote_check_block(void* ctx, const u8* data) {
+    const VoteCtx* c = (const VoteCtx*) ctx;
+    fx_vote_tick();
+    return FixCheckBlock(c->fx, data + c->w->head, c->w->u->ncch_rel, c->w->u->size, c->w->u->kind,
+        c->w->u->expected);
+}
+
+// With the reference: each wrong sector on its own, against its hash.
+static bool fx_vote_sectors(FixCtx* fx, FixWork* w) {
+    static u8 cand[FIX_SECTOR] __attribute__((aligned(32)));
+    bool any = false;
+    if (!w->votes || w->good || !w->refh) return false;
+    bool cheap = w->ks || !FixRef_Decrypts(fx);
+    for (u32 s = 0; s < w->nsec; s++) {
+        u32 n = FixVote_Reads(w->votes[s]);
+        if (!w->bad[s] || !FixVote_Open(w->votes[s]) || !fx_vote_due(n)) continue;
+        VoteCtx c = { fx, w, s };
+        u32 doubtful = FixVote_Doubtful(w->votes[s]);
+        bool hopeless = fx_vote_hopeless(n, doubtful);
+        if (!FixVote_Solve(w->votes + s, 1, hopeless ? 0 : fx_vote_doubt(n, cheap), fx_vote_check_sector, &c, cand,
+                &w->vote_tried)) {
+            if (!hopeless) continue;
+            FixVote_Shut(w->votes[s]);
+            FixFiles_Debug(fx, "vote: sector %lu of the block at %llX given up after %lu wrong reads "
+                "(%lu doubtful bits)\n", s + 1, w->u->off, n, doubtful);
+            continue;
+        }
+        memcpy(w->raw + (s * FIX_SECTOR), cand, FIX_SECTOR);
+        w->bad[s] = 0;
+        w->n_bad--;
+        if (w->same) w->same[s] = 0;
+        w->voted++;
+        FixFiles_Debug(fx, "vote: sector %lu of the block at %llX rebuilt from %lu wrong reads\n", s + 1, w->u->off, n);
+        any = true;
+    }
+    if (any) fx_settle_edges(fx, w);
+    return any;
+}
+
+// Without known data: the whole block, against its own hash, each time the most
+// re-read sector (the targeted reads count) reaches a milestone. On a hit w->raw holds it.
+static bool fx_vote_block(FixCtx* fx, FixWork* w) {
+    u32 peak = 0, doubtful = 0;
+    for (u32 s = 0; w->votes && (s < w->nsec); s++)
+        if (FixVote_Open(w->votes[s])) peak = max(peak, FixVote_Reads(w->votes[s]));
+    if (!fx_vote_due(peak) || (peak == w->vote_last)) return false;
+    w->vote_last = peak;
+    for (u32 s = 0; s < w->nsec; s++) doubtful += FixVote_Open(w->votes[s]) ? FixVote_Doubtful(w->votes[s]) : 0;
+    u8* cand = (u8*) malloc(w->span_len);
+    if (!cand) return false;
+    memcpy(cand, w->raw, w->span_len);
+    VoteCtx c = { fx, w, 0 };
+    bool hopeless = fx_vote_hopeless(peak, doubtful);
+    bool hit = FixVote_Solve(w->votes, w->nsec, hopeless ? 0 : fx_vote_doubt(peak, false), fx_vote_check_block, &c,
+        cand, &w->vote_tried);
+    if (hit) {
+        memcpy(w->raw, cand, w->span_len);
+        w->voted++;
+        FixFiles_Debug(fx, "vote: block at %llX rebuilt from %lu reads\n", w->u->off, peak);
+    } else if (hopeless) {
+        for (u32 s = 0; s < w->nsec; s++) FixVote_Shut(w->votes[s]);
+        FixFiles_Debug(fx, "vote: block at %llX given up after %lu reads (%lu doubtful bits)\n", w->u->off, peak,
+            doubtful);
+    }
+    free(cand);
+    return hit;
+}
+
+static void fx_vote_alloc(FixWork* w) {
+    if (!w->votes && (w->nsec <= FIX_VOTE_SECTORS)) w->votes = (FixVote**) calloc(w->nsec, sizeof(FixVote*));
+}
+
 // Repair with the right data known (or the reference's hashes): only the sectors
 // still wrong are re-read, with a refresh, until each has read right once; then
 // plain full reads (the way the game reads) must match `confirm_reads` times.
@@ -558,6 +686,7 @@ static UnitResult fx_repair_known(FixCtx* fx, FixWork* w, RepairState* r, u8* ou
             if (w->prev) memcpy(w->prev, w->raw, w->span_len);
             if (!w->n_bad && !--r->confirm_left) return UR_FIXED;
         } else w->targeted_reads++;
+        if (!confirm && fx_vote_sectors(fx, w)) moved = turned = true;
         if (!w->n_bad) continue; // every sector right now: confirmation next
         // the reference wrong on a sector only shows once the others are right:
         // the block's hash is checked when a sector turns right (and now and then),
@@ -583,6 +712,7 @@ static UnitResult fx_repair(FixCtx* fx, FixWork* w, u8* out) {
     w->vals = (SectorValues*) malloc(FIX_MAX_UNSTABLE * sizeof(SectorValues));
     if (w->prev) memcpy(w->prev, w->raw, w->span_len);
     else w->overflow = true; // no memory to compare reads: plain full re-reads
+    fx_vote_alloc(w);
     if (!w->u->ref_only && fx_good_from_rescue(fx, w, out)) return fx_repair_known(fx, w, &r, out);
     if (fx_ref_hashes(fx, w)) {
         // sectors an earlier pass already read right (kept in the rescue image)
@@ -605,10 +735,14 @@ static UnitResult fx_repair(FixCtx* fx, FixWork* w, u8* out) {
         w->attempts++;
         if (targeted) { w->targeted_reads++; r.targeted_since_full++; }
         else { w->full_reads++; r.targeted_since_full = 0; }
+        if (targeted) { // the tracked sectors' reads count in their vote
+            for (u32 i = 0; i < w->n_vals; i++)
+                fx_vote_add(w, w->vals[i].sector, w->raw + (w->vals[i].sector * FIX_SECTOR));
+        } else for (u32 s = 0; s < w->nsec; s++) fx_vote_add(w, s, w->raw + (s * FIX_SECTOR));
 
         bool match = fx_matches(fx, w);
         bool same = !targeted && fx_compare_full(w);
-        if (match || fx_try_combos(fx, w)) {
+        if (match || fx_try_combos(fx, w) || fx_vote_block(fx, w)) {
             // the right data is known: the rest is confirmation and, if a plain
             // read goes wrong again, only the sectors that differ
             fx_capture(fx, w, out);
@@ -667,15 +801,18 @@ static void fx_wrong_sectors(const FixWork* w, char* out, u32 size) {
 // 2 sectors of 8 is a quarter); the count starts again (3 times at most) whenever
 // the block reads right.
 static void fx_detail(FixCtx* fx, const FixWork* w, bool kept_sectors, u64 ms, char* out, u32 size) {
-    char wrong[64] = { 0 }, found[40] = { 0 }, changed[48] = { 0 };
+    char wrong[64] = { 0 }, found[40] = { 0 }, changed[48] = { 0 }, voted[64] = { 0 };
     if (kept_sectors && w->n_bad) fx_wrong_sectors(w, wrong, sizeof(wrong));
     if (w->found_at) snprintf(found, sizeof(found), ", right data at read %lu", w->found_at);
     // "unstable" only counts in the search without known data: here, is the wrong data stuck or moving?
     if (w->same) snprintf(changed, sizeof(changed), ", wrong data changed %lu times", w->changes);
+    if (w->voted) snprintf(voted, sizeof(voted), ", %lu rebuilt by vote", w->voted);
+    if (w->vote_tried) snprintf(voted + strlen(voted), sizeof(voted) - strlen(voted), ", %lu vote candidates",
+        w->vote_tried);
     snprintf(out, size, "tries %lu (limit %lu), reads %lu (whole block %lu, single sectors %lu), "
-        "unstable %lu%s, combos %lu, near misses %lu%s%s%s%s%s%s, %llu ms", w->tries, fx->cfg.retries_before_skip,
+        "unstable %lu%s, combos %lu, near misses %lu%s%s%s%s%s%s%s, %llu ms", w->tries, fx->cfg.retries_before_skip,
         w->attempts, w->full_reads, w->targeted_reads, w->n_vals,
-        w->overflow ? "+" : "", w->combos_tried, w->near_misses, found, changed,
+        w->overflow ? "+" : "", w->combos_tried, w->near_misses, found, changed, voted,
         w->good_saved ? ", right data from rescue image" :
         w->ref_unfit ? ", REFERENCE DOES NOT FIT" : w->ref_used ? ", reference used" : "",
         w->u->ref_only ? " (alone: hash table block bad)" : "", w->from_rescue ? ", sectors of earlier passes" : "",
@@ -716,7 +853,7 @@ UnitResult FixUnitRun(FixCtx* fx, const FixUnit* u, u8* out) {
     // (never a buffer no read ever filled)
     if (!w.captured && (st == RD_OK) && !stopped) FixRescue_Write(fx, w.span_off, w.raw, w.span_len, false);
 
-    char detail[320] = { 0 };
+    char detail[384] = { 0 };
     if (r != UR_OK) fx_detail(fx, &w, kept_sectors, timer_msec(t0), detail, sizeof(detail));
     FixFiles_UnitDone(fx, u, r, detail);
     FixerUI_SetUnitState(&(FixerUiUnitState) { .active = false });

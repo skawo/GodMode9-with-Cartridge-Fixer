@@ -22,6 +22,9 @@
 //   weak Q R         plain reads wrong (always the same data); a read right after
 //                    a refresh is right with probability Q; healed for good
 //                    after R refreshes (0: never)
+//   garbage          random bytes on every read (nothing to vote on)
+//   noisy Q          12 weak bits per sector, each wrong with probability Q on
+//                    every read (at least one wrong): what a vote can rebuild
 // The v2.00 keys (mode=, offset=, size=, fail_reads=, delay_ms=) still work.
 #define SIM_CFG_PATH    OUTPUT_PATH "/fixer_sim.cfg"
 #define SIM_CFG_MAX     2048
@@ -32,11 +35,13 @@
 
 typedef enum {
     SIM_OFF = 0, SIM_STUCK, SIM_CHANGING, SIM_RECOVER, SIM_FLAKY, SIM_HEAL,
-    SIM_STUCKHEAL, SIM_SHORT, SIM_FAIL, SIM_SLOW, SIM_WEAK, SIM_MODES
+    SIM_STUCKHEAL, SIM_SHORT, SIM_FAIL, SIM_SLOW, SIM_WEAK, SIM_GARBAGE, SIM_NOISY, SIM_MODES
 } SimMode;
 
+#define SIM_NOISY_BITS  12
+
 static const char* sim_names[SIM_MODES] = { "off", "stuck", "changing", "recover", "flaky", "heal",
-    "stuckheal", "short", "fail", "slow", "weak" };
+    "stuckheal", "short", "fail", "slow", "weak", "garbage", "noisy" };
 
 typedef struct {
     SimMode mode;
@@ -183,8 +188,26 @@ static bool sim_sector_bad(SimFault* f, u32 s, bool refreshed, u32* pattern) {
         case SIM_WEAK:      *pattern = 0xC2B2AE35u * (s + 1);
                             if (f->p2 && (f->refreshes[s] >= f->p2)) return false;
                             return !refreshed || !sim_chance(f->p1);
+        case SIM_GARBAGE:   return true;
+        case SIM_NOISY:     *pattern = 0x27D4EB2Fu * (s + 1); return true;
         default:            return false;
     }
+}
+
+static void sim_noisy(u8* p, u32 len, u32 seed, u32 permille) {
+    bool any = false;
+    for (u32 k = 0, r = seed | 1; k < SIM_NOISY_BITS; k++) {
+        u32 at = sim_rand(&r); // the weak bits sit at the same place on every read
+        if (!sim_chance(permille) && (any || (k + 1 < SIM_NOISY_BITS))) continue;
+        p[at % len] ^= (u8) (1u << ((at >> 8) & 7));
+        any = true;
+    }
+}
+
+static void sim_corrupt(const SimFault* f, u8* p, u32 len, u32 pattern) {
+    if (f->mode == SIM_GARBAGE) for (u32 i = 0; i < len; i++) p[i] = (u8) sim_rand(&rng);
+    else if (f->mode == SIM_NOISY) sim_noisy(p, len, pattern, f->p1);
+    else sim_garble(p, len, pattern ? pattern : sim_rand(&rng));
 }
 
 static int sim_apply(SimFault* f, u8* buf, u32 size, u64 off, bool refreshed, u32* flags) {
@@ -198,10 +221,10 @@ static int sim_apply(SimFault* f, u8* buf, u32 size, u64 off, bool refreshed, u3
         return 1;
     }
     for (u64 s = (a - f->offset) / SIM_SECTOR; f->offset + (s * SIM_SECTOR) < b; s++) {
-        u32 pattern;
+        u32 pattern = 0;
         if (!sim_sector_bad(f, (u32) s, refreshed, &pattern)) continue;
         u64 sa = max(f->offset + (s * SIM_SECTOR), off), sb = min(f->offset + ((s + 1) * SIM_SECTOR), off + size);
-        sim_garble(buf + (sa - off), (u32) (sb - sa), pattern ? pattern : sim_rand(&rng));
+        sim_corrupt(f, buf + (sa - off), (u32) (sb - sa), pattern);
     }
     return 0;
 }

@@ -196,6 +196,20 @@ void FixNames_Load(FixCtx* fx, u64 lv3_off, u32 lv3_rel, u64 lv3_size, const u8*
 void FixNames_Free(FixCtx* fx);
 void FixNames_Describe(FixCtx* fx, u64 off, u32 size, char* out, u32 out_size);
 
+// fixervote.c: bit voting over the wrong reads of a sector
+#define FIX_VOTE_MAX_DOUBT  16      // doubtful bits a search can flip (2^16 candidates)
+typedef struct FixVote FixVote;
+typedef bool (*FixVoteCheck)(void* ctx, const u8* data);
+FixVote* FixVote_New(void);         // free() it
+u32 FixVote_Reads(const FixVote* v);
+bool FixVote_Open(const FixVote* v); // there and not shut
+void FixVote_Shut(FixVote* v);      // its reads stop counting, its vote is over
+void FixVote_Add(FixVote* v, const u8* data);
+u32 FixVote_Doubtful(const FixVote* v);
+// `nsec` sectors (votes[s] NULL: sector kept as `out` holds it); true: `out` passed `check`
+bool FixVote_Solve(FixVote* const* votes, u32 nsec, u32 max_doubt, FixVoteCheck check, void* ctx,
+                   u8* out, u32* tried);
+
 // settings as "key=value" lines (fixer.cfg, resume file, report header)
 void FixerCfg_Parse(FixerConfig* cfg, char* text);
 u32 FixerCfg_Format(const FixerConfig* cfg, char* out, u32 out_size);
