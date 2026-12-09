@@ -113,7 +113,7 @@ void FixRescue_Write(FixCtx* fx, u64 off, const void* data, u32 size, bool trust
 }
 
 bool FixRescue_Has(FixCtx* fx, u64 off, u32 size) {
-    if (!fx->rescue_map) return false;
+    if (!fx->rescue_map || (off > fx->image_size) || (size > fx->image_size - off)) return false;
     for (u64 s = off / FIX_SECTOR; s < (off + size + FIX_SECTOR - 1) / FIX_SECTOR; s++)
         if (!rs_bit(fx, s)) return false;
     return true;

@@ -507,6 +507,7 @@ u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {
     ShowPrompt(false, "%s\nSIM BUILD: %s", fx->path, FixerSim_Status());
 #endif
     u32 res = FIXRES_REFERENCE;
+    FixWeak_Load(fx);
     if (!fx->cfg.reference || FixRef_Open(fx)) {
         if (fx->cfg.rescue && (fx->image_size > 0xFFFFFFFFull)) {
             // FAT32 (FatFs here without exFAT) cannot hold a file of 4 GB: say so before hours of work
@@ -521,13 +522,20 @@ u32 FixerRun(const char* path, const FixerConfig* cfg, bool resume) {
         FixerUI_SetConfig(&fx->cfg);
         if (fx->cfg.rescue) fx->rescue_on = FixRescue_Open(fx);
         res = fx_run_passes(fx, &ncsd, resume);
-        FixRescue_Free(fx);
+        FixRescue_Close(fx); // saved before the end screen, which may wait for hours
+        FixWeak_Save(fx);
         FixRef_Close(fx);
         refresh_call_every = FIX_REFRESH_DEFAULT;
     }
     fvx_close(&fx->file);
     FixerUI_End(); // nothing to do if it never began
     if (res != FIXRES_REFERENCE) fx_end_signal(fx, res);
+    // whenever the console is still on (fx_end_signal powers it off unless B was
+    // pressed), stops included: the copy reads only the rescue image, which a stop leaves whole
+    if ((res != FIXRES_REFERENCE) && ((fx->cfg.on_end != FIXEND_POWEROFF) || (res == FIXRES_ABORTED)))
+        FixExport_Offer(fx, &ncsd);
+    FixRescue_Free(fx);
+    FixWeak_Free(fx);
     FixOff_Free(&fx->retry);
     FixOff_Free(&fx->retry_core);
     FixFiles_Free(fx);

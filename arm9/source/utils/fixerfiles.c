@@ -335,6 +335,9 @@ void FixFiles_UnitDone(FixCtx* fx, const FixUnit* u, UnitResult r, const char* d
         if (FixOff_Has(&fx->retry_core, u->off)) fx->st.ok_listed++;
         else if (FixOff_Has(&fx->retry, u->off)) fx->st.ok_around++;
     }
+    // read wrong at least once (not a block B or a silent cartridge cut short, nor one under a bad table)
+    if ((u->kind == UK_L3) && (r != UR_OK) && (r != UR_UNVERIFIABLE) && (r != UR_ABORTED) && (r != UR_STOPPED))
+        FixWeak_Mark(fx, u->off, u->size);
     if (r == UR_OK) return;
     FixerUI_SetStats(&fx->st);
     if ((r == UR_UNVERIFIABLE) && ff_merge_unver(fx, u)) return;
@@ -394,6 +397,7 @@ void FixFiles_Checkpoint(FixCtx* fx, bool force) {
     // rescue map first: a power cut in between then leaves a map newer than the
     // resume point (blocks checked again), never the other way round
     FixRescue_Close(fx); // reopened on the next write
+    FixWeak_Save(fx);
     FixFiles_PathOf(fx, path, "resume.txt");
     FixFiles_Replace(fx, path, buf, min(len, (u32) sizeof(buf) - 1), NULL, 0);
     fx->t_checkpoint = timer_start();

@@ -202,6 +202,10 @@ With **Rescue image** on, every block whose hash matches is saved to `rescue.3ds
 
 The rescue image also helps later passes: a block saved there only needs its wrong sectors re-read.
 
+## Game files for Luma (LayeredFS)
+
+The fixer keeps `weak.map`, a list of every block that read wrong at least once. After a run, also one stopped with B or by a cartridge that stopped answering, it can copy the game files over those blocks from the rescue image to `SD:/luma/titles/<title id>/romfs`. With "Enable game patching" on in Luma's settings, the game then loads those files from the SD card instead of the worn chip. It asks first, and only copies data the rescue image holds verified: a file with an unverified sector stays on the cartridge. Files that an installed update also has are left out. `layeredfs.txt` lists what was copied. To undo, delete the folder.
+
 ## Reference mode
 
 If you have a dump of the same game in the same version (`.3ds`, `.cci`, `.cia`) or a `.crh` file, the fixer can use it to know the right hash of every 512-byte sector. It then re-reads only the wrong sectors, which is much faster, and keeps the sectors that read right for the next pass. Nothing from the reference is written to the cartridge.

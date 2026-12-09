@@ -5,6 +5,7 @@
 #include "fixer.h"
 #include "fs.h"
 #include "ncch.h"
+#include "ncsd.h"
 #include "exefs.h"
 #include "romfs.h"
 #include "language.h"   // screen texts: STR_FIXER_* (the report files stay in English)
@@ -115,6 +116,9 @@ typedef struct {
     u8* rescue_map;         // 1 bit per sector: written with trusted data
     u32 rescue_map_bytes;
     bool rescue_saved;      // the map on the SD card is the one in memory
+    u8* weak_map;           // 1 bit per 4 KB: a level-3 block there read wrong once
+    u32 weak_map_bytes;
+    bool weak_dirty;
 
     bool ref_on;
     FIL ref_file;           // gm9/out/<image name>.crh
@@ -197,6 +201,14 @@ bool FixRef_SectorRight(FixCtx* fx, const u8* raw, u32 rel, UnitKind kind, const
 bool FixRef_PlainRight(const FixCtx* fx, const u8* sector, const u8* want);
 // Are this partition's reference hashes of decrypted data (the cartridge's is encrypted)?
 bool FixRef_Decrypts(const FixCtx* fx);
+// weak blocks and the export for Luma's LayeredFS (fixerexport.c)
+void FixWeak_Load(FixCtx* fx);
+void FixWeak_Mark(FixCtx* fx, u64 off, u32 size);
+void FixWeak_Save(FixCtx* fx);
+void FixWeak_Free(FixCtx* fx);
+// After a run: offers to copy the game files over weak blocks, verified in the
+// rescue image, to /luma/titles/<id>/romfs. Uses fx->ncch (partition 0 then).
+void FixExport_Offer(FixCtx* fx, const NcsdHeader* ncsd);
 // RomFS names
 void FixNames_Load(FixCtx* fx, u64 lv3_off, u32 lv3_rel, u64 lv3_size, const u8* lvl2, u32 lv3_block_log);
 void FixNames_Free(FixCtx* fx);
