@@ -60,6 +60,7 @@ typedef struct {
     FixRange* r;
     u32 n;
     u32 cap;
+    u32 added;              // ranges given, before merging (blocks of a list)
 } FixOffList;
 
 typedef struct {

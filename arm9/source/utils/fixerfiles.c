@@ -140,6 +140,7 @@ bool FixOff_Add(FixOffList* l, u64 off, u64 size) {
     l->r[l->n].off = off;
     l->r[l->n].size = size ? size : 1;
     l->n++;
+    l->added++;
     return true;
 }
 
@@ -505,7 +506,8 @@ bool FixerHasResume(const char* path, char* desc, u32 desc_size) {
     if (found && desc) {
         char saved[24] = "?";
         char* s = strstr(text, "saved=");
-        if (s) sscanf(s + 6, "%23[0-9-: ]", saved);
+        // '-' last in the set: after "0-9", newlib reads "9-:" as a range and the date stopped at the year
+        if (s) sscanf(s + 6, "%23[0-9: -]", saved);
         ff_kv(text, "pass_no", &pass);
         ff_kv(text, "progress", &prog);
         snprintf(desc, desc_size, STR_FIXER_RESUME_DESC, pass, FixerMode_Label((u32) mode), prog, saved);
@@ -519,7 +521,7 @@ u32 FixerRetryCount(const char* path) {
     FixCtx* fx = ff_ctx(path);
     if (!fx) return 0;
     if (ff_probe(fx, path)) FixFiles_LoadRetryList(fx);
-    u32 n = fx->retry_core.n;
+    u32 n = fx->retry_core.added; // blocks, not the ranges they merge into
     FixOff_Free(&fx->retry);
     FixOff_Free(&fx->retry_core);
     free(fx);
