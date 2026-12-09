@@ -998,7 +998,7 @@
 	"FIXER_END_SCAN_OK": "Scan finished: no bad block.",
 	"FIXER_END_BAD": "Finished. Some blocks are still bad:\nrun another pass later.",
 	"FIXER_END_OK": "Finished: no bad block left.\nRun Verify.",
-	"FIXER_EXPORT_ASK": "Luma can load game files from the\nSD card instead of the cartridge\n(LayeredFS).\n \n%lu files sit on blocks that read\nwrong at least once: their checked\ncopy can go to /luma/titles/.../romfs.\n%lu more (%s MB) are not checked yet:\nthey stay on the cartridge.%s",
+	"FIXER_EXPORT_ASK": "Luma can load game files from the\nSD card instead of the cartridge\n(LayeredFS).\n \n%lu files sit on blocks that read\nwrong at least once: they can go to\n/luma/titles/.../romfs.\n%lu of them (%s MB) never read right:\ntheir best read goes, a few bytes\nmay be wrong.%s",
 	"FIXER_EXPORT_OPT_WEAK": "Weak-block files: %lu (%s MB)",
 	"FIXER_EXPORT_OPT_ALL": "Whole game: %lu files (%s MB)",
 	"FIXER_EXPORT_OPT_NONE": "Not now",

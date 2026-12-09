@@ -2,11 +2,14 @@
 // weak.map holds one bit per 4 KB of the image, set for every level-3 block that
 // ever read wrong. After a run, the game files over those blocks can be copied
 // from the rescue image to /luma/titles/<id>/romfs, where Luma loads them
-// instead of reading the worn chip. Only data the rescue image holds verified
-// is ever copied: a file with one unverified sector stays on the cartridge.
+// instead of reading the worn chip. A file over those blocks that never read
+// right goes from its best read (marked BEST READ in layeredfs.txt), written
+// again once it reads right; any other file goes only if it is verified.
 
 #include "fixer_int.h"
 #include "fixerui.h"
+#include "hid.h"
+#include "fsutil.h"
 #include "ncsd.h"
 #include "ui.h"
 
@@ -21,6 +24,7 @@
 #define EXP_LIST_MAX    0x20000u
 #define EXP_SPARE       (16ull << 20)   // left free on the SD card
 #define EXP_MAX_DEPTH   16
+#define EXP_FILE_COST   0x40000u        // a file's folder scans take about as long as 256 KB
 
 typedef struct {
     char magic[8];
@@ -92,11 +96,10 @@ typedef struct {
 } ExpCount;
 
 typedef struct {
-    ExpCount weak;          // over weak blocks, verified, not on the SD card yet
-    ExpCount all;           // every verified file not on the SD card yet
-    ExpCount unverified;    // over weak blocks, not verified: they stay on the cartridge
+    ExpCount weak;          // over weak blocks and not on the SD card yet
+    ExpCount all;           // every verified file, and the weak ones never read right
+    ExpCount unverified;    // over weak blocks, never read right: copied from their best read
     ExpCount in_update;     // left out: the installed update has its own copy
-    ExpCount present;       // already exported
 } ExpPlan;
 
 typedef struct {
@@ -110,8 +113,10 @@ typedef struct {
     char root[64];          // 0:/luma/titles/<id>/romfs
     char* list;             // layeredfs.txt
     u32 list_len;
-    u64 done, total;
-    bool failed, cancelled;
+    char* prev;             // layeredfs.txt as the last copy left it
+    u64 done, total, work;  // work: bytes plus EXP_FILE_COST a file (progress, time left)
+    bool failed, cancelled, b_up;
+    char dir[EXP_PATH_MAX + 64]; // the last folder made: files come folder by folder
 } ExpCtx;
 
 typedef void (*ExpFileFn)(ExpCtx* e, const RomFsLv3FileMeta* f, const char* path, void* arg);
@@ -122,8 +127,9 @@ static bool exp_verified(FixCtx* fx, u64 off, u64 size) {
     return true;
 }
 
-static bool exp_read(FixCtx* fx, void* buf, u64 off, u32 size, u32 rel) {
-    if (!FixRescue_Read(fx, off, buf, size)) return false;
+// best: what the image holds even where nothing read right (a file never read right)
+static bool exp_read(FixCtx* fx, void* buf, u64 off, u32 size, u32 rel, bool best) {
+    if (!(best ? FixRescue_ReadAny : FixRescue_Read)(fx, off, buf, size)) return false;
     FixDecrypt(fx, buf, rel, size, UK_L3);
     return true;
 }
@@ -206,19 +212,42 @@ static void exp_add(ExpCount* c, u64 bytes) {
     c->bytes += bytes;
 }
 
+// A best read needs every 4 KB block read at least once: verified, or read
+// wrong (weak). A block never read holds nothing in the rescue image.
+static bool exp_best_ok(FixCtx* fx, u64 off, u64 size) {
+    for (u64 b = off & ~0xFFFull; b < off + size; b += 0x1000) {
+        u64 s = max(b, off), t = min(b + 0x1000, off + size);
+        if (!FixRescue_Has(fx, s, (u32) (t - s)) && !wk_any(fx, b, 0x1000)) return false;
+    }
+    return true;
+}
+
+// A file on the SD card at its size is kept, except a best read copied before
+// that now reads right: it is written again.
+static bool exp_keep(const ExpCtx* e, const char* path, bool verified) {
+    char key[EXP_PATH_MAX + 16];
+    if (!verified || !e->prev) return true;
+    snprintf(key, sizeof(key), "\nBEST READ %s\n", path);
+    return !strstr(e->prev, key);
+}
+
 static void exp_plan_file(ExpCtx* e, const RomFsLv3FileMeta* f, const char* path, void* arg) {
     ExpPlan* p = (ExpPlan*) arg;
-    char dest[EXP_PATH_MAX + 64];
+    // the count can take minutes: a new press of B skips the copy (not the one that stopped the run)
+    if (!CheckButton(BUTTON_B)) e->b_up = true;
+    else if (e->b_up) e->cancelled = true;
     if (!exp_in_image(e, f)) return;
     u64 off = e->data_off + f->offset_data;
     bool weak = wk_any(e->fx, off, f->size_data);
-    if (!exp_verified(e->fx, off, f->size_data)) {
-        if (weak) exp_add(&p->unverified, f->size_data);
-        return;
-    }
+    bool verified = exp_verified(e->fx, off, f->size_data);
+    if (!verified && !exp_best_ok(e->fx, off, f->size_data)) return; // not all read yet: on the cartridge
     if (e->update && exp_in_update(path)) { exp_add(&p->in_update, f->size_data); return; }
+    // only weak files are looked up on the SD card (each look scans its folder):
+    // they decide the question; the copy skips any file already there
+    char dest[EXP_PATH_MAX + 64];
     exp_dest(e, path, dest, sizeof(dest));
-    if (fvx_qsize(dest) == f->size_data) { exp_add(&p->present, f->size_data); return; }
+    if (weak && (fvx_qsize(dest) == f->size_data) && exp_keep(e, path, verified)) return;
+    if (!verified) exp_add(&p->unverified, f->size_data);
     exp_add(&p->all, f->size_data);
     if (weak) exp_add(&p->weak, f->size_data);
 }
@@ -228,47 +257,62 @@ static void exp_note(ExpCtx* e, const char* what, const char* path) {
         e->list_len += (u32) snprintf(e->list + e->list_len, EXP_LIST_MAX - e->list_len, "%s %s\n", what, path);
 }
 
-// Written as <name>.part, renamed once complete: a power cut never leaves half
-// a file under the name Luma loads.
-static bool exp_copy(ExpCtx* e, const RomFsLv3FileMeta* f, const char* dest, u8* buf) {
+// Written under its own name: each file made in a FAT folder of thousands
+// costs whole scans of it, and a .part renamed after doubled them. A copy cut
+// short is deleted; one a power cut leaves half done has the wrong size, so
+// the next copy writes it again. A file already there at its size is kept.
+// 0: failed, 1: copied, 2: already there.
+static u32 exp_copy(ExpCtx* e, const RomFsLv3FileMeta* f, const char* dest, u8* buf, bool best, bool keep) {
     FIL out;
     UINT bw = 0;
-    char dir[EXP_PATH_MAX + 64], part[EXP_PATH_MAX + 72];
+    char dir[EXP_PATH_MAX + 64];
     snprintf(dir, sizeof(dir), "%s", dest);
     *strrchr(dir, '/') = 0;
-    snprintf(part, sizeof(part), "%s.part", dest);
-    if ((fvx_rmkdir(dir) != FR_OK) || (fvx_open(&out, part, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)) return false;
-    bool ok = true;
+    if (strcmp(dir, e->dir)) {
+        if (fvx_rmkdir(dir) != FR_OK) return 0;
+        strcpy(e->dir, dir);
+    }
+    if (fvx_open(&out, dest, FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return 0;
+    if (keep && (fvx_size(&out) == f->size_data)) {
+        fvx_close(&out);
+        return 2; // left out of the total too
+    }
+    e->work += EXP_FILE_COST + f->size_data; // counted when the file starts
+    bool ok = !fvx_size(&out) || ((fvx_close(&out) == FR_OK) &&
+        (fvx_open(&out, dest, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK)); // another size: written again
+    if (!ok) return 0;
     for (u64 at = 0; ok && (at < f->size_data); at += EXP_CHUNK) {
         u32 n = (u32) min((u64) EXP_CHUNK, f->size_data - at);
-        ok = exp_read(e->fx, buf, e->data_off + f->offset_data + at, n, e->data_rel + (u32) (f->offset_data + at)) &&
+        ok = exp_read(e->fx, buf, e->data_off + f->offset_data + at, n, e->data_rel + (u32) (f->offset_data + at), best) &&
             (fvx_write(&out, buf, n, &bw) == FR_OK) && (bw == n);
         e->done += n;
-        if (ok && !ShowProgress(e->done, e->total, dest)) e->cancelled = ok = false;
+        // min: never past 100% if the SD card changed between the count and the copy
+        if (ok && !ShowProgress(min(e->work, e->total), e->total, dest)) e->cancelled = ok = false;
     }
     ok = (fvx_close(&out) == FR_OK) && ok;
-    if (ok) {
-        fvx_unlink(dest); // an older copy of another size (FatFs renames onto no file)
-        ok = (fvx_rename(part, dest) == FR_OK);
-    }
-    if (!ok) fvx_unlink(part);
-    return ok;
+    if (!ok) fvx_unlink(dest);
+    return ok ? 1 : 0;
 }
 
 static void exp_copy_file(ExpCtx* e, const RomFsLv3FileMeta* f, const char* path, void* arg) {
     char dest[EXP_PATH_MAX + 64];
     if (!exp_in_image(e, f)) return;
     u64 off = e->data_off + f->offset_data;
-    if (e->weak_only && !wk_any(e->fx, off, f->size_data)) return;
-    if (!exp_verified(e->fx, off, f->size_data)) {
-        if (wk_any(e->fx, off, f->size_data)) exp_note(e, "NOT VERIFIED", path);
+    bool weak = wk_any(e->fx, off, f->size_data);
+    if (e->weak_only && !weak) return;
+    bool verified = exp_verified(e->fx, off, f->size_data);
+    if (!verified && !exp_best_ok(e->fx, off, f->size_data)) {
+        if (weak) exp_note(e, "NOT READ YET", path);
         return;
     }
     if (e->update && exp_in_update(path)) { exp_note(e, "IN UPDATE", path); return; }
     exp_dest(e, path, dest, sizeof(dest));
-    if (fvx_qsize(dest) == f->size_data) return;
-    if (exp_copy(e, f, dest, (u8*) arg)) exp_note(e, "COPIED", path);
-    else if (!e->cancelled) {
+    // a file never read right still goes, from its best read: the cartridge
+    // would only fail it again, and a read error crashes the game
+    u32 r = exp_copy(e, f, dest, (u8*) arg, !verified, exp_keep(e, path, verified));
+    if (r && !verified) exp_note(e, "BEST READ", path); // noted while kept: rewritten once it reads right
+    else if (r == 1) exp_note(e, "COPIED", path);
+    else if (!r && !e->cancelled) {
         exp_note(e, "WRITE FAILED", path);
         e->failed = true;
     }
@@ -298,7 +342,7 @@ static bool exp_open_romfs(ExpCtx* e, const NcsdHeader* ncsd) {
     u64 lv3_size = ok ? ivfc->size_lvl3 : 0;
     free(hdr);
     RomFsLv3Header lv3;
-    if (!ok || !exp_read(fx, &lv3, p0 + lv3_rel, sizeof(lv3), lv3_rel) ||
+    if (!ok || !exp_read(fx, &lv3, p0 + lv3_rel, sizeof(lv3), lv3_rel, false) ||
         (ValidateLv3Header(&lv3, (u32) lv3_size) != 0) || (lv3.offset_filedata > EXP_META_MAX)) return false;
     // ValidateLv3Header adds in 32 bits: the tables must also fit in u64
     if (((u64) lv3.offset_dirmeta + lv3.size_dirmeta > lv3.offset_filedata) ||
@@ -306,7 +350,7 @@ static bool exp_open_romfs(ExpCtx* e, const NcsdHeader* ncsd) {
         (p0 + lv3_rel + lv3.offset_filedata >= fx->image_size)) return false;
     e->meta_size = lv3.offset_filedata;
     e->meta = (u8*) malloc(e->meta_size);
-    if (!e->meta || !exp_read(fx, e->meta, p0 + lv3_rel, e->meta_size, lv3_rel)) return false;
+    if (!e->meta || !exp_read(fx, e->meta, p0 + lv3_rel, e->meta_size, lv3_rel, false)) return false;
     e->data_off = p0 + lv3_rel + lv3.offset_filedata;
     e->data_rel = lv3_rel + lv3.offset_filedata;
     snprintf(e->root, sizeof(e->root), "0:/luma/titles/%016llX/romfs", ncch->programId);
@@ -363,7 +407,8 @@ static void exp_run(ExpCtx* e, u32 choice, const ExpPlan* p) {
     u8* buf = (u8*) malloc(EXP_CHUNK);
     e->list = (char*) malloc(EXP_LIST_MAX);
     e->weak_only = (choice == 1);
-    e->total = e->weak_only ? p->weak.bytes : p->all.bytes;
+    const ExpCount* c = e->weak_only ? &p->weak : &p->all;
+    e->total = c->bytes + ((u64) c->files * EXP_FILE_COST); // small files cost their folder scans
     if (e->list) e->list_len = (u32) snprintf(e->list, EXP_LIST_MAX, "# %s (%s)\n", e->root,
         e->weak_only ? "files over weak blocks" : "every verified file");
     ShowProgress(0, e->total, e->root); // starts GodMode9's clock for the time left
@@ -394,11 +439,18 @@ void FixExport_Offer(FixCtx* fx, const NcsdHeader* ncsd) {
     const char* mounted = GetMountPath();
     snprintf(prev, sizeof(prev), "%s", (mounted && GetMountState()) ? mounted : "");
     bool readable = exp_mount_update(&e, &remount);
+    char list[FIX_PATH_MAX];
+    FixFiles_PathOf(fx, list, EXP_LIST);
+    e.prev = (char*) malloc(EXP_LIST_MAX + 1);
+    if (e.prev) e.prev[FileGetData(list, e.prev, EXP_LIST_MAX, 0)] = 0;
+    ShowString("%s\n%s", STR_ANALYZING_DIR, STR_HOLD_B_TO_CANCEL);
     if (readable) exp_walk(&e, exp_plan_file, &plan);
-    FixFiles_Debug(fx, "export: %lu weak files to copy (%llu bytes), %lu unverified, %lu in the update, "
-        "%lu already copied, %lu verified in all\n", plan.weak.files, plan.weak.bytes, plan.unverified.files,
-        plan.in_update.files, plan.present.files, plan.all.files);
-    if (!readable) ShowPrompt(false, "%s", STR_FIXER_EXPORT_UPDATE_UNREADABLE);
+    FixFiles_Debug(fx, "export: %lu weak files (%llu bytes), %lu unverified, %lu in the update, "
+        "%lu verified in all\n", plan.weak.files, plan.weak.bytes, plan.unverified.files,
+        plan.in_update.files, plan.all.files);
+    if (e.cancelled) {
+        // B while counting: no copy
+    } else if (!readable) ShowPrompt(false, "%s", STR_FIXER_EXPORT_UPDATE_UNREADABLE);
     else if (plan.weak.files) {
         u32 choice = exp_ask(&e, &plan);
         bool copy = (choice == 1) || (choice == 2); // 0: B
@@ -410,5 +462,6 @@ void FixExport_Offer(FixCtx* fx, const NcsdHeader* ncsd) {
         } else if (copy) exp_run(&e, choice, &plan);
     }
     if (remount) InitImgFS(prev[0] ? prev : NULL); // what was mounted before
+    free(e.prev);
     free(e.meta);
 }

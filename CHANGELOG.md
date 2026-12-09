@@ -25,7 +25,7 @@ Repair:
 
 Files for Luma (LayeredFS):
 - `weak.map` in the cartridge folder remembers every level-3 block that read wrong at least once, across runs.
-- After a run, the fixer can copy the game files over those blocks from the rescue image to `/luma/titles/<title id>/romfs`, where Luma reads them instead of the cartridge ("Enable game patching" must be on). It asks first: the weak-block files, the whole game, or nothing. Only data the rescue image holds verified is copied, decrypted; a file with one unverified sector stays on the cartridge, and a copy stopped half-way is deleted. Files an installed update also has are left out, and nothing is copied if an update is installed but cannot be read. `layeredfs.txt` lists what was copied and what was not. To undo, delete the folder.
+- After a run, the fixer can copy the game files over those blocks from the rescue image to `/luma/titles/<title id>/romfs`, where Luma reads them instead of the cartridge ("Enable game patching" must be on). It asks first: the weak-block files, the whole game, or nothing. Files are copied decrypted, and a copy stopped half-way is deleted. A weak-block file that never read right goes from its best read (marked `BEST READ`) once each of its blocks has been read, and is written again once it reads right; any other file goes only if verified. Files already on the SD card at their size are skipped, and B during the count skips the copy. Files an installed update also has are left out, and nothing is copied if an update is installed but cannot be read. `layeredfs.txt` lists what was copied and what was not. To undo, delete the folder.
 
 Other:
 - `rescue.map` is written only when it changed.

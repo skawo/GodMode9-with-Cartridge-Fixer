@@ -125,6 +125,12 @@ bool FixRescue_Read(FixCtx* fx, u64 off, void* buf, u32 size) {
         (fvx_lseek(&fx->rescue, off) == FR_OK) && (fvx_read(&fx->rescue, buf, size, &br) == FR_OK) && (br == size);
 }
 
+bool FixRescue_ReadAny(FixCtx* fx, u64 off, void* buf, u32 size) {
+    UINT br = 0;
+    return fx->rescue_on && (off <= fx->image_size) && (size <= fx->image_size - off) && rs_file(fx) &&
+        (fvx_lseek(&fx->rescue, off) == FR_OK) && (fvx_read(&fx->rescue, buf, size, &br) == FR_OK) && (br == size);
+}
+
 u32 FixRescue_Fill(FixCtx* fx, u64 off, u8* buf, u32 nsec) {
     u64 s0 = off / FIX_SECTOR;
     u32 n = 0;

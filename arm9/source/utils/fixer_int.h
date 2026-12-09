@@ -188,6 +188,8 @@ bool FixRescue_Open(FixCtx* fx);
 void FixRescue_Write(FixCtx* fx, u64 off, const void* data, u32 size, bool trusted);
 bool FixRescue_Has(FixCtx* fx, u64 off, u32 size);
 bool FixRescue_Read(FixCtx* fx, u64 off, void* buf, u32 size); // trusted data only
+// Whatever the image holds: for a sector never read right, its last read
+bool FixRescue_ReadAny(FixCtx* fx, u64 off, void* buf, u32 size);
 // Copies the trusted sectors among the `nsec` at `off` into buf; returns how many.
 u32 FixRescue_Fill(FixCtx* fx, u64 off, u8* buf, u32 nsec);
 bool FixRescue_CopyGaps(FixCtx* fx);  // false if stopped by B
