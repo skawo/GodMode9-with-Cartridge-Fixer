@@ -6,7 +6,7 @@ This fork of GodMode 9 has been edited to make more extensive use of this functi
 
 <h2>Warning: This is EXPERIMENTAL software. This might not fix your cartridge, and while it shouldn't make them worse, there are no guarantees.</h2>
 
-This is version 2.1.0. What changed since 2.00 is listed in [CHANGELOG.md](CHANGELOG.md).
+This is version 2.2.1. What changed since 2.00 is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
 
@@ -221,7 +221,7 @@ glauberlima - Bug fixes<br>
 RoadrunnerWMC - Help<br>
 Pleasehelpme2 - Testing<br>
 BreadLoaf - Testing<br>
-Shirowwww - v2.1.0<br>
+Shirowwww - v2.1.0, v2.2.0, v2.2.1<br>
 noctis - Ideas from their fork (sector hashes, plain-read confirmation)<br>
 
 <br><br><br><br><br><br><br><br>Original readme follows below.<br><br><br><br><br><br><br><br>

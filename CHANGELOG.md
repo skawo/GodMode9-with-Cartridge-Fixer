@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.2.1
+
+From the logs of a night of retry passes with 2.2.0 on a worn cartridge.
+
+Repair:
+- Bit voting no longer slows every read. Counting a read's bits cost about as much as the read itself (0.7 ms per sector), and 2.2.0 counted them on every wrong read, even in blocks whose right data the rescue image already held: those went from 0.95 ms to 1.7 ms per sector read. Such blocks now count none, and the debug log no longer has its `vote check` lines.
+- Voting stops on a sector whose wrong reads are not the right data with a few weak bits. On that cartridge a wrong read had about 1,000 wrong bits out of 4,096 and the majority was as wrong as one read, so every block that never read right tried about 175,000 vote candidates for nothing. From 64 reads on, a sector with more than 64 doubtful bits gets one last majority check, then its vote ends, and the debug log says `given up after N wrong reads`. Sectors with a few weak bits are voted on as before.
+- A cartridge that stops answering is restarted. After hours of re-reads that cartridge stalled at 6:22 am and the run ended, about three hours before anyone looked. After 3 time-outs the fixer now cuts the slot's power and sets the cartridge up again, as taking it out and putting it back in does, then checks that it answers with the same ID and header. It tries 3 times, waiting longer each time, before the run ends as it did. `history.txt` counts the restarts that worked (`cart restarts N`).
+
+Files for Luma:
+- The copy is also offered after B or a stalled cartridge. It reads only the rescue image, which a stop leaves whole.
+
+Fixes:
+- The resume prompt cut the save date to the year ("saved 2026"): in the scan set `[0-9-: ]`, newlib reads `9-:` as a range and leaves the dash out.
+- The settings screen counted the ranges of `bad.txt` instead of its blocks (38 instead of 42 when neighbouring blocks merged).
+
+## v2.2.0
+
+Repair:
+- Bit voting. A sector the chip never gives right usually gets most of its bits right, with other bits wrong on each read. The fixer counts every bit over the wrong reads; at 16 reads, then at each doubling, it checks the majority, then flips its most doubtful bits both ways (up to 14 of them). With the reference each candidate sector must match its hash; without it the whole block must match its SHA-256. The report says `N rebuilt by vote` when this found the data.
+- Faster with the reference. On a worn cartridge, blocks repaired against the reference cost about 2.2 ms per sector read in 2.1.0, against 1 ms once their right data was known. Sector checks now reuse the block's keystream instead of setting up the cipher each time, and the block's own hash is checked when a sector turns right (and every 64 rounds) instead of after every read that changed something. The retry and stuck limits are unchanged: blocks get as many reads as before.
+- Retry passes also read the 16 level-3 blocks on each side of every listed block. Reading a block tens of thousands of times wears its neighbours: on one cartridge, 26 of the 28 blocks a full pass found newly bad were 1 to 16 blocks away from a block repaired before. `history.txt` counts them as `+N blocks around`.
+
+Files for Luma (LayeredFS):
+- `weak.map` in the cartridge folder remembers every level-3 block that read wrong at least once, across runs.
+- After a run, the fixer can copy the game files over those blocks from the rescue image to `/luma/titles/<title id>/romfs`, where Luma reads them instead of the cartridge ("Enable game patching" must be on). It asks first: the weak-block files, the whole game, or nothing. Only data the rescue image holds verified is copied, decrypted; a file with one unverified sector stays on the cartridge, and a copy stopped half-way is deleted. Files an installed update also has are left out, and nothing is copied if an update is installed but cannot be read. `layeredfs.txt` lists what was copied and what was not. To undo, delete the folder.
+
+Other:
+- `rescue.map` is written only when it changed.
+- The debug log compares each voted sector with its right data once known (wrong bits per read, wrong bits of the majority), to show whether voting suits a cartridge.
+- Simulation builds: fault modes `garbage` (random data on every read) and `noisy Q` (12 weak bits per sector, each wrong with probability Q).
+
 ## v2.1.0
 
 Built on skawo's v2.00. The fixer moved out of `gameutil.c` into `arm9/source/utils/fixer*.c`.

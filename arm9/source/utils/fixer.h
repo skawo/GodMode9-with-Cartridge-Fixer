@@ -5,7 +5,7 @@
 // Cartridge Fixer: re-reads a damaged 3DS cartridge (NCSD image, normally the
 // GAMECART .3ds), refreshing it until every block matches its SHA-256 again.
 
-#define FIXER_VERSION "2.1.0"
+#define FIXER_VERSION "2.2.1"
 
 // FixerRun() results besides 0 (all good) and 1 (some blocks still bad).
 #define FIXRES_CART_STOPPED  0xFFFFFFFFu  // cartridge stopped responding
